@@ -10,6 +10,7 @@
 - 起動画面（進捗バー付き）から、そのまま全画面ループ再生（omxplayer）
 - PC に USB でつなぐと USB メモリとして見え、動画を差し替えられる
 - ネットワーク機能なし
+- 再生中は SD カードに何も書き込まない（電源を抜いて終わらせても安全）
 
 ## 起動時の動作
 
@@ -73,6 +74,25 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 
 イメージ全体は約 3.5GB です。4GB 以上の SD カードに書き込めます。
 
+### SD カードへの書き込み
+
+電源を抜いて終わらせても SD カードが壊れにくいように、Linux は SD カードに書き込みません。
+
+- **再生モード:** 3つの領域をすべて読み取り専用でマウントします。ログなどはメモリ上（`/tmp`、`/run`）に置き、電源を切ると消えます。
+- **USB ストレージモード:** 動画領域に書き込むのは PC だけです。Linux 本体と boot 領域は、再生モードと同じく読み取り専用です。
+
+シリアルコンソールからファイルを書き換えるときは、一時的に書き込み可能にしてから元に戻します。
+
+```bash
+mount -o remount,rw /
+```
+
+```bash
+mount -o remount,ro /
+```
+
+boot 領域（`/boot`）も同じ方法で書き込み可能にできます。
+
 ## イメージのビルド
 
 ### GitHub Actions（推奨）
@@ -131,6 +151,7 @@ root のパスワードは `root` です。
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash` | 起動画面の表示 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage` | USB ストレージモードと再生モードの判定 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画のループ再生 |
+| `board/tt_rpi/rootfs-overlay/etc/fstab` | 各領域のマウント設定（読み取り専用） |
 | `.github/workflows/build-lss.yml` | イメージをビルドする GitHub Actions |
 
 `configs/rpi4_tt_defconfig` と `board/tt_rpi/genimage4.cfg` は元リポジトリの Raspberry Pi 4 用設定です。LSS では使っていません。
