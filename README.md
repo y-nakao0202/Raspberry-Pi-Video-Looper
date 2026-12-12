@@ -20,7 +20,9 @@
 | PC | USB ストレージモード | 動画領域（`LSS_VIDEO`）を PC から USB メモリとして読み書きできる。再生はしない |
 | USB 電源 | 再生モード | 動画領域を読み取り専用でマウントし、`video.mp4` をループ再生する |
 
-### 進捗バー
+### 起動ロゴと進捗バー
+
+LSS ロゴは、Linux の起動中に画面が使えるようになった時点で、カーネルが表示します。そのあと起動画面（psplash）が同じ位置にロゴを描き直し、進捗バーを加えます。
 
 | バー | タイミング |
 | --- | --- |
@@ -85,12 +87,24 @@ make -C buildroot
 
 ## カスタマイズ
 
-- **起動ロゴ:** `board/tt_rpi/psplash-logo.png`（透過 PNG）を差し替えてビルドします。背景やバーの色は `board/tt_rpi/patches/psplash/` のパッチで決めています。
+- **起動ロゴ:** ロゴは2つのファイルで表示しています。両方を同じロゴにそろえてからビルドしてください。
+  - `board/tt_rpi/psplash-logo.png`: 起動画面（psplash）用の透過 PNG
+  - `board/tt_rpi/linux-logo.png`: カーネルが先に出すロゴ。psplash の画像から次のコマンドで作ります（ImageMagick が必要）。ロゴのサイズが 404×224 以外なら、余白の量を計算し直す必要があります。
+
+    ```bash
+    cd board/tt_rpi
+    convert psplash-logo.png -channel A -threshold 0 +channel -background black -alpha remove -alpha off -gravity east -extent 420x224 -gravity north -extent 420x544 -strip PNG24:linux-logo.png
+    ```
+
+    余白は、カーネルと psplash でロゴが同じ位置に出るように付けています（画面 440×1920 の場合）。カーネルのロゴは224色までです。
+- **起動画面の色:** 背景やバーの色は `board/tt_rpi/patches/psplash/` のパッチで決めています。
 - **画面の解像度:** `board/tt_rpi/post-image.sh` の `hdmi_timings` と、`S91omxplayer` の `--win 0,0,440,1920` を合わせて変更します。
 
 ## シリアルコンソール
 
 UART（ttyAMA0、115200bps）にログインできます。USB シリアル変換器は 3.3V のものを使ってください。配線は [`_assets/USB-serial-wiring.png`](_assets/USB-serial-wiring.png) を参照してください。
+
+起動を速くするため、起動中のカーネルのメッセージは警告以上だけをシリアルに出します（起動オプション `quiet`）。すべてのメッセージは、ログイン後に `dmesg` で確認できます。
 
 root のパスワードは `root` です。
 

@@ -38,7 +38,7 @@ done
 
 # Override cmdline.txt
 cat << __EOF__ > "${BINARIES_DIR}/rpi-firmware/cmdline.txt"
-console=ttyAMA0,115200 ipv6.disable=1 consoleblank=0 vt.global_cursor_default=0 logo.nologo ignore_loglevel root=/dev/mmcblk0p2 rootwait
+console=ttyAMA0,115200 ipv6.disable=1 consoleblank=0 vt.global_cursor_default=0 fbcon=logo-pos:center quiet root=/dev/mmcblk0p2 rootwait
 __EOF__
 
 # Override config.txt
