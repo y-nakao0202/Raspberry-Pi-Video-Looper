@@ -192,6 +192,9 @@ read_config
 
 OMX_OPTS="--aspect-mode $FIT"
 
+# The display has no speakers: do not decode the audio at all
+OMX_OPTS="$OMX_OPTS --aidx=-1"
+
 # rotate=0 passes nothing, so that a video's own rotation (from a
 # phone, for example) still applies
 [ "$ROTATE" != 0 ] && OMX_OPTS="$OMX_OPTS --orientation $ROTATE"
