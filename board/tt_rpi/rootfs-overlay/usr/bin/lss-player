@@ -1,0 +1,158 @@
+#!/bin/sh
+#
+# Play the videos in /video in the order of their number, over and over.
+#
+# A video is a file whose name starts with a number and ends in .mp4,
+# such as 01_intro.mp4. Gaps in the numbers do not matter. Files with
+# the same number play in name order.
+#
+# A video that omxplayer cannot start is skipped, and left out until the
+# next boot. When only one video can be played, it loops without a gap.
+#
+#   lss-player          play (S91omxplayer runs it in the background)
+#   lss-player --list   print the videos in playing order
+
+VIDEO_DIR=/video
+WIN=0,0,440,1920
+
+# A video that fails within this many seconds could not be started
+START_TIME=5
+
+PLAYLIST=/run/lss-playlist
+
+NL='
+'
+TAB=$(printf '\t')
+
+# Videos that could not be started, one per line
+BAD_LIST=$NL
+
+# 1 while the boot screen (psplash) is still up
+SPLASH=1
+
+OMX_PID=
+
+list_videos() {
+    for path in "$VIDEO_DIR"/[0-9]*; do
+        [ -f "$path" ] || continue
+
+        name=${path##*/}
+
+        case "$name" in
+            *.[mM][pP]4) ;;
+            *) continue ;;
+        esac
+
+        # Sort key: the leading number
+        printf '%s\t%s\n' "${name%%[!0-9]*}" "$name"
+    done | sort -t "$TAB" -k1,1n -k2 | cut -f2-
+}
+
+is_bad() {
+    case "$BAD_LIST" in
+        *"$NL$1$NL"*) return 0 ;;
+    esac
+
+    return 1
+}
+
+splash() {
+    /usr/bin/psplash-write "$1" 2>/dev/null || true
+}
+
+# Close the boot screen and blank the screen behind the video
+close_splash() {
+    [ "$SPLASH" = 1 ] || return 0
+
+    SPLASH=0
+    splash "QUIT"
+    sleep 0.2
+    dd if=/dev/zero of=/dev/fb0 bs=64k >/dev/null 2>&1 || true
+}
+
+uptime_s() {
+    read -r up _ < /proc/uptime
+    echo "${up%%.*}"
+}
+
+stop() {
+    if [ -n "$OMX_PID" ]; then
+        kill "$OMX_PID" 2>/dev/null
+        wait "$OMX_PID" 2>/dev/null
+    fi
+
+    exit 0
+}
+
+# Play one video. Returns 0 if it played, 1 if it could not be started.
+# $1: file name, $2: extra omxplayer option (--loop) or empty
+play() {
+    started=$(uptime_s)
+
+    # No -b: omxplayer -b paints the screen black as soon as it starts,
+    # before the first frame. Without it, what is behind the video (the
+    # boot screen, or black) stays until the first frame covers it.
+    /usr/bin/omxplayer $2 --win "$WIN" "$VIDEO_DIR/$1" \
+        </dev/null >/dev/null 2>&1 &
+    OMX_PID=$!
+
+    if [ "$SPLASH" = 1 ]; then
+        # Keep the boot screen behind the video while omxplayer starts
+        i=0
+        while [ "$i" -lt $((START_TIME * 2)) ] &&
+            kill -0 "$OMX_PID" 2>/dev/null; do
+            sleep 0.5
+            i=$((i + 1))
+        done
+
+        kill -0 "$OMX_PID" 2>/dev/null && close_splash
+    fi
+
+    wait "$OMX_PID"
+    status=$?
+    OMX_PID=
+
+    # 0: played to the end
+    [ "$status" -eq 0 ] && return 0
+
+    # Failed after playing for a while: play it again next time
+    [ $(($(uptime_s) - started)) -ge "$START_TIME" ] && return 0
+
+    return 1
+}
+
+if [ "$1" = "--list" ]; then
+    list_videos
+    exit 0
+fi
+
+# Keep playing when rcS, which started us, ends
+trap '' HUP
+trap stop TERM INT
+
+while :; do
+    list_videos | while IFS= read -r name; do
+        is_bad "$name" || echo "$name"
+    done > "$PLAYLIST"
+
+    count=$(wc -l < "$PLAYLIST")
+
+    if [ "$count" -eq 0 ]; then
+        splash "MSG VIDEO FAILED"
+        exit 1
+    fi
+
+    # A single video loops inside omxplayer, without a gap
+    loop=
+    [ "$count" -eq 1 ] && loop=--loop
+
+    while IFS= read -r name; do
+        if play "$name" "$loop"; then
+            # A video shorter than START_TIME ended with the boot
+            # screen still up
+            close_splash
+        else
+            BAD_LIST=$BAD_LIST$name$NL
+        fi
+    done < "$PLAYLIST"
+done

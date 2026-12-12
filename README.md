@@ -1,6 +1,6 @@
 # LIVE STAND SYSTEM
 
-展示台用の動画ループ再生システムです。Raspberry Pi Zero W と 440×1920 の縦長ディスプレイで、電源を入れると `video.mp4` を繰り返し再生します。
+展示台用の動画ループ再生システムです。Raspberry Pi Zero W と 440×1920 の縦長ディスプレイで、電源を入れると、番号を付けた動画（`01_xxx.mp4` など）を番号順に繰り返し再生します。
 
 [TOLDOTECHNIK/Raspberry-Pi-Video-Looper](https://github.com/TOLDOTECHNIK/Raspberry-Pi-Video-Looper) をもとに作っています。
 
@@ -8,6 +8,7 @@
 
 - Buildroot 2021.11 で作る軽量 Linux（Linux 5.10）
 - 起動画面（進捗バー付き）から、そのまま全画面ループ再生（omxplayer）
+- 複数の動画を番号順に再生。再生できない動画は飛ばす
 - PC に USB でつなぐと USB メモリとして見え、動画を差し替えられる
 - ネットワーク機能なし
 - 再生中は SD カードに何も書き込まない（電源を抜いて終わらせても安全）
@@ -19,7 +20,7 @@
 | 接続先 | モード | 動作 |
 | --- | --- | --- |
 | PC | USB ストレージモード | 動画領域（`LSS_VIDEO`）を PC から USB メモリとして読み書きできる。再生はしない |
-| USB 電源 | 再生モード | 動画領域を読み取り専用でマウントし、`video.mp4` をループ再生する |
+| USB 電源 | 再生モード | 動画領域を読み取り専用でマウントし、動画を番号順に繰り返し再生する |
 
 ### 起動ロゴと進捗バー
 
@@ -29,7 +30,7 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 | --- | --- |
 | 10% | 起動画面の表示開始 |
 | 80% | 動画領域のマウント完了 |
-| 100% | `video.mp4` を確認し、再生の準備が整った |
+| 100% | 再生する動画を確認し、再生の準備が整った |
 
 100% になった直後に再生を始めます。最初のフレームが出るまでは 100% の起動画面がそのまま残り、黒い画面は挟みません。
 
@@ -51,18 +52,28 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 | --- | --- |
 | `USB STORAGE MODE` | PC に接続中（正常） |
 | `STARTING VIDEO` | 再生を開始中（正常） |
-| `VIDEO NOT FOUND` | 動画領域に `video.mp4` がない |
-| `VIDEO FAILED` | 再生に失敗した（動画の形式が合わないなど） |
+| `VIDEO NOT FOUND` | 動画領域に、番号の付いた動画（`01_xxx.mp4` など）がない |
+| `VIDEO FAILED` | どの動画も再生できなかった（動画の形式が合わないなど） |
 | `VIDEO MOUNT FAILED` / `ERROR VIDEO PARTITION` | 動画領域を読めない |
 
 ## 動画の入れ替え
 
 1. Pi Zero の USB データ用ポートと PC を USB ケーブルでつなぐ
-2. PC に `LSS_VIDEO` ドライブが出たら、`video.mp4` を新しい動画に置き換える
+2. PC に `LSS_VIDEO` ドライブが出たら、動画をコピーする（不要な動画は削除する）
 3. ドライブを安全に取り外し、PC からケーブルを抜く
-4. 通常の USB 電源につなぐと、新しい動画が再生される
+4. 通常の USB 電源につなぐと、動画が番号順に再生される
 
-動画のファイル名は `video.mp4` 固定です。形式と解像度は、最初に入れた動画に合わせてください。同じ説明が動画領域の `Readme.txt` にも入っています。
+### 動画の名前と再生順
+
+- 名前は半角数字で始め、拡張子を `.mp4`（大文字の `.MP4` も可）にします。例: `01_opening.mp4`、`02_商品紹介.mp4`、`10_ending.mp4`
+- 先頭の数字の小さい順に再生し、最後まで行ったら最初に戻ります。数字は飛んでいてもかまいません（`01` の次が `05` など）。
+- 先頭の数字が同じ動画は、名前の順に再生します。`1` と `01` は同じ数字として扱います。
+- 数字で始まらないファイル（`video.mp4` など）と、`.mp4` 以外のファイルは再生しません。
+- 動画が1本だけなら、その動画を切れ目なくループ再生します。
+- 動画が2本以上あると、次の動画に切り替わるときに一瞬黒い画面になります（omxplayer が動画ごとに起動し直すため）。
+- 再生を始められない動画（壊れている、形式が合わないなど）は飛ばし、次の起動までは再生しません。
+
+動画の形式と解像度は、最初に入れた動画に合わせてください。同じ説明が動画領域の `Readme.txt` にも入っています。
 
 ## SD カードの構成
 
@@ -70,7 +81,7 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 | --- | --- | --- | --- | --- |
 | 1 | （なし） | FAT | 64MB | ファームウェア、カーネル、`config.txt` |
 | 2 | （なし） | ext4 | 160MB | Linux 本体 |
-| 3 | `LSS_VIDEO` | FAT32 | 3GB | `video.mp4`、`Readme.txt` |
+| 3 | `LSS_VIDEO` | FAT32 | 3GB | 動画、`Readme.txt` |
 
 イメージ全体は約 3.5GB です。4GB 以上の SD カードに書き込めます。
 
@@ -130,7 +141,7 @@ make -C buildroot
 
     余白は、カーネルと psplash でロゴが同じ位置に出るように付けています（画面 440×1920 の場合）。カーネルのロゴは224色までです。
 - **起動画面の色:** 背景やバーの色は `board/tt_rpi/patches/psplash/` のパッチで決めています。
-- **画面の解像度:** `board/tt_rpi/post-image.sh` の `hdmi_timings` と、`S91omxplayer` の `--win 0,0,440,1920` を合わせて変更します。
+- **画面の解像度:** `board/tt_rpi/post-image.sh` の `hdmi_timings` と、`board/tt_rpi/rootfs-overlay/usr/bin/lss-player` の `WIN=0,0,440,1920` を合わせて変更します。
 
 ## シリアルコンソール
 
@@ -150,7 +161,8 @@ root のパスワードは `root` です。
 | `board/tt_rpi/Readme.txt` | 動画領域に入る利用者向けの説明 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash` | 起動画面の表示 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage` | USB ストレージモードと再生モードの判定 |
-| `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画のループ再生 |
+| `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画領域のマウントと、再生の開始 |
+| `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順に再生し、再生できない動画を飛ばす |
 | `board/tt_rpi/rootfs-overlay/etc/fstab` | 各領域のマウント設定（読み取り専用） |
 | `.github/workflows/build-lss.yml` | イメージをビルドする GitHub Actions |
 
