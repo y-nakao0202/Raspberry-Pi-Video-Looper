@@ -53,7 +53,8 @@ boot_delay=0
 initial_turbo=60
 disable_splash=1
 enable_uart=1
-dtoverlay=miniuart-bt
+dtoverlay=disable-bt
+dtoverlay=disable-wifi
 dtoverlay=dwc2,dr_mode=peripheral
 device_tree=bcm2708-rpi-zero-w.dtb
 

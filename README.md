@@ -40,6 +40,7 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 | `cpufreq.default_governor=ondemand` | `cmdline.txt` | 起動後は負荷に応じて CPU の速度を上げ下げする。指定しないと最低速度（700MHz）のままになる |
 | `BR2_LINUX_KERNEL_LZ4=y` | `configs/rpi0w_tt_defconfig` | カーネルを展開の速い LZ4 で圧縮する |
 | `boot_delay=0` と `disable_splash=1` | `config.txt` | ファームウェアの待ち時間と、虹色の画面を省く |
+| `dtoverlay=disable-wifi` と `dtoverlay=disable-bt` | `config.txt` | 使わない Wi-Fi と Bluetooth を止め、起動時にそのドライバを読み込まないようにする。使う場合は、この2行を外したうえで、必要なソフトとファームウェアをイメージに加える |
 
 `config.txt` と `cmdline.txt` は `board/tt_rpi/post-image.sh` が作ります。
 
