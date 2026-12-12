@@ -75,13 +75,31 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 
 動画の形式と解像度は、最初に入れた動画に合わせてください。同じ説明が動画領域の `Readme.txt` にも入っています。
 
+### 再生設定（`config.txt`）
+
+動画領域の `config.txt` で、再生のしかたを変えられます。書き方は `項目=値` です。PC で書き換えて保存し、USB 電源につなぎ直すと反映されます。
+
+| 項目 | 値 | 内容 |
+| --- | --- | --- |
+| `fit` | `stretch`（初期値） | 画面いっぱいに引き伸ばす。縦横比が画面と違うと絵が伸び縮みする |
+| | `fill` | 縦横比を保って画面いっぱいに表示する。はみ出した部分は切れる |
+| | `letterbox` | 縦横比を保って動画全体を表示する。余った部分は黒 |
+| `rotate` | `0`（初期値） / `90` / `180` / `270` | 動画を時計回りに回転する。`0` のときは、スマートフォンで撮った動画などに記録された回転情報に従う |
+| `order` | `number`（初期値） | ファイル名の先頭の数字の順 |
+| | `random` | ランダム。最後まで再生するたびに順番を変え、同じ動画を続けては再生しない |
+
+- `#` から行末まではコメントです。大文字・小文字、空白、Windows の改行コード、UTF-8 の BOM は区別しません。
+- 書き方が正しくない行は無視し、その項目は初期値で再生します。`config.txt` がなければ、すべて初期値で再生します。
+- 各項目の説明を書いた `config.txt` が、最初から動画領域に入っています（元のファイルは `board/tt_rpi/video-config.txt`）。
+- 読み込んだ設定と無視した行は、シリアルコンソールの `/run/lss-player.log` で確認できます。
+
 ## SD カードの構成
 
 | # | ラベル | 形式 | サイズ | 中身 |
 | --- | --- | --- | --- | --- |
 | 1 | （なし） | FAT | 64MB | ファームウェア、カーネル、`config.txt` |
 | 2 | （なし） | ext4 | 160MB | Linux 本体 |
-| 3 | `LSS_VIDEO` | FAT32 | 3GB | 動画、`Readme.txt` |
+| 3 | `LSS_VIDEO` | FAT32 | 3GB | 動画、`config.txt`、`Readme.txt` |
 
 イメージ全体は約 3.5GB です。4GB 以上の SD カードに書き込めます。
 
@@ -159,10 +177,11 @@ root のパスワードは `root` です。
 | `board/tt_rpi/post-image.sh` | `config.txt` と `cmdline.txt` を作り、SD イメージを組み立てる |
 | `board/tt_rpi/genimage0.cfg` | SD カードのパーティション構成 |
 | `board/tt_rpi/Readme.txt` | 動画領域に入る利用者向けの説明 |
+| `board/tt_rpi/video-config.txt` | 動画領域に入る再生設定（`config.txt`）の初期ファイル |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash` | 起動画面の表示 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage` | USB ストレージモードと再生モードの判定 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画領域のマウントと、再生の開始 |
-| `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順に再生し、再生できない動画を飛ばす |
+| `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順（またはランダム）に再生し、再生できない動画を飛ばす。`config.txt` を読む |
 | `board/tt_rpi/rootfs-overlay/etc/fstab` | 各領域のマウント設定（読み取り専用） |
 | `.github/workflows/build-lss.yml` | イメージをビルドする GitHub Actions |
 

@@ -69,6 +69,12 @@ __EOF__
 cp "${CUSTOM_BOARD_DIR}/Readme.txt" \
    "${BINARIES_DIR}/Readme.txt"
 
+# Include the playback settings in the video partition. Kept in its own
+# folder because rpi-firmware/config.txt goes to the boot partition.
+mkdir -p "${BINARIES_DIR}/lss-video"
+cp "${CUSTOM_BOARD_DIR}/video-config.txt" \
+   "${BINARIES_DIR}/lss-video/config.txt"
+
 echo "Generating SD image"
 rm -rf "${GENIMAGE_TMP}"
 

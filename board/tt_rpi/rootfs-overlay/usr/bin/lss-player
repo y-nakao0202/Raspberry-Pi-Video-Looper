@@ -9,6 +9,12 @@
 # A video that omxplayer cannot start is skipped, and left out until the
 # next boot. When only one video can be played, it loops without a gap.
 #
+# /video/config.txt, if present, sets how the videos play:
+#   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
+#   rotate=0|90|180|270           --orientation, clockwise (default: 0)
+#   order=number|random           playing order (default: number)
+# Lines that cannot be read are ignored, and logged to /run/lss-player.log.
+#
 #   lss-player          play (S91omxplayer runs it in the background)
 #   lss-player --list   print the videos in playing order
 
@@ -18,7 +24,14 @@ WIN=0,0,440,1920
 # A video that fails within this many seconds could not be started
 START_TIME=5
 
+CONFIG=$VIDEO_DIR/config.txt
 PLAYLIST=/run/lss-playlist
+LOG=/run/lss-player.log
+
+# Settings from config.txt. The defaults play as without the file.
+FIT=stretch
+ROTATE=0
+ORDER=number
 
 NL='
 '
@@ -46,6 +59,51 @@ list_videos() {
         # Sort key: the leading number
         printf '%s\t%s\n' "${name%%[!0-9]*}" "$name"
     done | sort -t "$TAB" -k1,1n -k2 | cut -f2-
+}
+
+log() {
+    echo "$*" >> "$LOG"
+}
+
+read_config() {
+    [ -f "$CONFIG" ] || return 0
+
+    bom=$(printf '\357\273\277')
+
+    # Made on Windows: CR LF line ends, maybe a UTF-8 BOM.
+    # Spaces and upper/lower case do not matter.
+    while IFS= read -r line; do
+        line=${line#"$bom"}
+        line=${line%%#*}
+
+        [ -n "$line" ] || continue
+
+        case "$line" in
+            fit=stretch | fit=fill | fit=letterbox)
+                FIT=${line#*=} ;;
+            rotate=0 | rotate=90 | rotate=180 | rotate=270)
+                ROTATE=${line#*=} ;;
+            order=number | order=random)
+                ORDER=${line#*=} ;;
+            *)
+                log "config.txt: ignored: $line" ;;
+        esac
+    done <<CONFIG_EOF
+$(tr -d '\r \t' < "$CONFIG" | tr 'A-Z' 'a-z')
+CONFIG_EOF
+
+    log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER"
+}
+
+# Shuffle the lines of stdin. Seeded from /dev/urandom: the Pi has no
+# clock, so the time is about the same at every boot.
+shuffle() {
+    seed=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')
+
+    awk -v seed="${seed:-1}" '
+        BEGIN { srand(seed) }
+        { printf "%d\t%s\n", rand() * 1000000000, $0 }
+    ' | sort -n | cut -f2-
 }
 
 is_bad() {
@@ -92,7 +150,7 @@ play() {
     # No -b: omxplayer -b paints the screen black as soon as it starts,
     # before the first frame. Without it, what is behind the video (the
     # boot screen, or black) stays until the first frame covers it.
-    /usr/bin/omxplayer $2 --win "$WIN" "$VIDEO_DIR/$1" \
+    /usr/bin/omxplayer $2 $OMX_OPTS --win "$WIN" "$VIDEO_DIR/$1" \
         </dev/null >/dev/null 2>&1 &
     OMX_PID=$!
 
@@ -130,6 +188,17 @@ fi
 trap '' HUP
 trap stop TERM INT
 
+read_config
+
+OMX_OPTS="--aspect-mode $FIT"
+
+# rotate=0 passes nothing, so that a video's own rotation (from a
+# phone, for example) still applies
+[ "$ROTATE" != 0 ] && OMX_OPTS="$OMX_OPTS --orientation $ROTATE"
+
+# The last video played, so that random order does not repeat it
+LAST=
+
 while :; do
     list_videos | while IFS= read -r name; do
         is_bad "$name" || echo "$name"
@@ -146,12 +215,29 @@ while :; do
     loop=
     [ "$count" -eq 1 ] && loop=--loop
 
+    if [ "$ORDER" = random ] && [ "$count" -gt 1 ]; then
+        shuffle < "$PLAYLIST" > "$PLAYLIST.new"
+
+        # Do not start the new round with the video just played
+        if [ "$(head -n 1 "$PLAYLIST.new")" = "$LAST" ]; then
+            {
+                tail -n +2 "$PLAYLIST.new"
+                head -n 1 "$PLAYLIST.new"
+            } > "$PLAYLIST"
+        else
+            mv "$PLAYLIST.new" "$PLAYLIST"
+        fi
+    fi
+
     while IFS= read -r name; do
         if play "$name" "$loop"; then
+            LAST=$name
+
             # A video shorter than START_TIME ended with the boot
             # screen still up
             close_splash
         else
+            log "skipped, could not be started: $name"
             BAD_LIST=$BAD_LIST$name$NL
         fi
     done < "$PLAYLIST"
