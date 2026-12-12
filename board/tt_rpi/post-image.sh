@@ -38,7 +38,7 @@ done
 
 # Override cmdline.txt
 cat << __EOF__ > "${BINARIES_DIR}/rpi-firmware/cmdline.txt"
-console=ttyAMA0,115200 ipv6.disable=1 consoleblank=0 vt.global_cursor_default=0 fbcon=logo-pos:center quiet root=/dev/mmcblk0p2 rootwait
+console=ttyAMA0,115200 ipv6.disable=1 consoleblank=0 vt.global_cursor_default=0 fbcon=logo-pos:center cpufreq.default_governor=ondemand quiet root=/dev/mmcblk0p2 rootwait
 __EOF__
 
 # Override config.txt
@@ -50,6 +50,7 @@ gpu_mem_256=128
 gpu_mem_512=196
 gpu_mem_1024=384
 boot_delay=0
+initial_turbo=60
 disable_splash=1
 enable_uart=1
 dtoverlay=miniuart-bt

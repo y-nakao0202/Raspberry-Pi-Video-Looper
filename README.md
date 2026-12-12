@@ -32,6 +32,17 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 
 100% になった直後に再生を始めます。最初のフレームが出るまでは 100% の起動画面がそのまま残り、黒い画面は挟みません。
 
+### 起動を速くするための設定
+
+| 設定 | ファイル | 内容 |
+| --- | --- | --- |
+| `initial_turbo=60` | `config.txt` | 起動直後から CPU を最高速度（1000MHz）で動かす。カーネルの速度制御が始まるまで、最大60秒 |
+| `cpufreq.default_governor=ondemand` | `cmdline.txt` | 起動後は負荷に応じて CPU の速度を上げ下げする。指定しないと最低速度（700MHz）のままになる |
+| `BR2_LINUX_KERNEL_LZ4=y` | `configs/rpi0w_tt_defconfig` | カーネルを展開の速い LZ4 で圧縮する |
+| `boot_delay=0` と `disable_splash=1` | `config.txt` | ファームウェアの待ち時間と、虹色の画面を省く |
+
+`config.txt` と `cmdline.txt` は `board/tt_rpi/post-image.sh` が作ります。
+
 ### 画面に出るメッセージ
 
 | メッセージ | 意味 |
