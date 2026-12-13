@@ -13,6 +13,9 @@
 #   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
 #   rotate=0|90|180|270           --orientation, clockwise (default: 0)
 #   order=number|random           playing order (default: number)
+#   light=on|off                  LED ring in the video's colour (default: on)
+#   light_brightness=1-100        LED brightness in % (default: 100)
+#   light_limit=100-2400          LED current limit in mA (default: 1000)
 # Lines that cannot be read are ignored, and logged to /run/lss-player.log.
 #
 #   lss-player          play (S91omxplayer runs it in the background)
@@ -25,6 +28,7 @@ WIN=0,0,440,1920
 START_TIME=5
 
 CONFIG=$VIDEO_DIR/config.txt
+LIGHT_BIN=/usr/bin/lss-light
 PLAYLIST=/run/lss-playlist
 LOG=/run/lss-player.log
 
@@ -32,6 +36,9 @@ LOG=/run/lss-player.log
 FIT=stretch
 ROTATE=0
 ORDER=number
+LIGHT=on
+LIGHT_BRIGHTNESS=100
+LIGHT_LIMIT=1000
 
 NL='
 '
@@ -44,6 +51,7 @@ BAD_LIST=$NL
 SPLASH=1
 
 OMX_PID=
+LIGHT_PID=
 
 list_videos() {
     for path in "$VIDEO_DIR"/[0-9]*; do
@@ -63,6 +71,16 @@ list_videos() {
 
 log() {
     echo "$*" >> "$LOG"
+}
+
+# True if $1 is a whole number from $2 to $3
+in_range() {
+    case "$1" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+
+    # At most 4 digits, so that test can compare it
+    [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
 }
 
 read_config() {
@@ -85,6 +103,20 @@ read_config() {
                 ROTATE=${line#*=} ;;
             order=number | order=random)
                 ORDER=${line#*=} ;;
+            light=on | light=off)
+                LIGHT=${line#*=} ;;
+            light_brightness=*)
+                if in_range "${line#*=}" 1 100; then
+                    LIGHT_BRIGHTNESS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_limit=*)
+                if in_range "${line#*=}" 100 2400; then
+                    LIGHT_LIMIT=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
             *)
                 log "config.txt: ignored: $line" ;;
         esac
@@ -92,7 +124,9 @@ read_config() {
 $(tr -d '\r \t' < "$CONFIG" | tr 'A-Z' 'a-z')
 CONFIG_EOF
 
-    log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER"
+    log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER" \
+        "light=$LIGHT light_brightness=$LIGHT_BRIGHTNESS" \
+        "light_limit=$LIGHT_LIMIT"
 }
 
 # Shuffle the lines of stdin. Seeded from /dev/urandom: the Pi has no
@@ -118,7 +152,26 @@ splash() {
     /usr/bin/psplash-write "$1" 2>/dev/null || true
 }
 
-# Close the boot screen and blank the screen behind the video
+# Light the LED ring in the colour of the video (lss-light)
+start_light() {
+    [ "$LIGHT" = on ] && [ -x "$LIGHT_BIN" ] || return 0
+
+    "$LIGHT_BIN" -b "$LIGHT_BRIGHTNESS" -l "$LIGHT_LIMIT" \
+        </dev/null >/dev/null 2>>"$LOG" &
+    LIGHT_PID=$!
+}
+
+# lss-light turns the LEDs off when it is stopped
+stop_light() {
+    [ -n "$LIGHT_PID" ] || return 0
+
+    kill "$LIGHT_PID" 2>/dev/null
+    wait "$LIGHT_PID" 2>/dev/null
+    LIGHT_PID=
+}
+
+# Close the boot screen and blank the screen behind the video. The LEDs
+# start then too, so that they do not show the boot screen's colour.
 close_splash() {
     [ "$SPLASH" = 1 ] || return 0
 
@@ -126,6 +179,8 @@ close_splash() {
     splash "QUIT"
     sleep 0.2
     dd if=/dev/zero of=/dev/fb0 bs=64k >/dev/null 2>&1 || true
+
+    start_light
 }
 
 uptime_s() {
@@ -139,6 +194,7 @@ stop() {
         wait "$OMX_PID" 2>/dev/null
     fi
 
+    stop_light
     exit 0
 }
 
@@ -210,6 +266,7 @@ while :; do
     count=$(wc -l < "$PLAYLIST")
 
     if [ "$count" -eq 0 ]; then
+        stop_light
         splash "MSG VIDEO FAILED"
         exit 1
     fi

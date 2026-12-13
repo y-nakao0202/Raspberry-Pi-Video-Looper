@@ -9,6 +9,7 @@
 - Buildroot 2021.11 で作る軽量 Linux（Linux 5.10）
 - 起動画面（進捗バー付き）から、そのまま全画面ループ再生（omxplayer）
 - 複数の動画を番号順に再生。再生できない動画は飛ばす
+- 再生中の動画の色に合わせて、LED リング（WS2812B）を光らせる
 - PC に USB でつなぐと USB メモリとして見え、動画を差し替えられる
 - ネットワーク機能なし
 - 再生中は SD カードに何も書き込まない（電源を抜いて終わらせても安全）
@@ -19,7 +20,7 @@
 
 | 接続先 | モード | 動作 |
 | --- | --- | --- |
-| PC | USB ストレージモード | 動画領域（`LSS_VIDEO`）を PC から USB メモリとして読み書きできる。再生はしない |
+| PC | USB ストレージモード | 動画領域（`LSS_VIDEO`）を PC から USB メモリとして読み書きできる。再生はせず、LED リングも点けない |
 | USB 電源 | 再生モード | 動画領域を読み取り専用でマウントし、動画を番号順に繰り返し再生する |
 
 ### 起動ロゴと進捗バー
@@ -88,11 +89,56 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 | `rotate` | `0`（初期値） / `90` / `180` / `270` | 動画を時計回りに回転する。`0` のときは、スマートフォンで撮った動画などに記録された回転情報に従う |
 | `order` | `number`（初期値） | ファイル名の先頭の数字の順 |
 | | `random` | ランダム。最後まで再生するたびに順番を変え、同じ動画を続けては再生しない |
+| `light` | `on`（初期値） / `off` | LED リングを動画の色に合わせて光らせるか（[LED リング](#led-リング)） |
+| `light_brightness` | `1`〜`100`（初期値 `100`） | LED の明るさ（%） |
+| `light_limit` | `100`〜`2400`（初期値 `1000`） | LED 全体に流す電流の上限（mA）。超えそうになると自動で暗くする |
 
 - `#` から行末まではコメントです。大文字・小文字、空白、Windows の改行コード、UTF-8 の BOM は区別しません。
 - 書き方が正しくない行は無視し、その項目は初期値で再生します。`config.txt` がなければ、すべて初期値で再生します。
 - 各項目の説明を書いた `config.txt` が、最初から動画領域に入っています（元のファイルは `board/tt_rpi/video-config.txt`）。
 - 読み込んだ設定と無視した行は、シリアルコンソールの `/run/lss-player.log` で確認できます。
+
+## LED リング
+
+再生中は、画面に映っている動画の色に合わせて LED リング（WS2812B、40個）を光らせます。
+
+### 仕組み
+
+- `lss-light` が1秒に10回、画面を 32×64 に縮めて読み取り（GPU のスナップショット機能）、その平均の色を40個すべての LED に出します。新しい色には、約0.2秒かけてなめらかに変わります。
+- 平均は光の量で計算します（動画のガンマ補正を外してから平均する）。画面の半分が白、半分が黒なら、LED は白の約半分の明るさになります。
+- 起動画面が消えて最初の動画が映ってから点灯し、停止するときに消灯します。USB ストレージモードでは点灯しません。
+- 動画の切り替わりで画面が黒くなる間は、LED も一瞬暗くなります。`fit=letterbox` の黒い帯も平均に含みます。
+- LED のデータは GPIO18 から PWM と DMA（チャンネル10）で送ります（[rpi_ws281x](https://github.com/jgarff/rpi_ws281x)）。PWM のクロックは CPU や GPU の速度に左右されないため、`ondemand` で速度が変わっても色は乱れません。SPI のクロックは GPU の速度に連動するので、SPI では送っていません。
+- 動画の再生を優先するため、`lss-light` は低い優先度（nice 10）で動きます。
+
+### 配線
+
+| LED リング | Pi Zero W |
+| --- | --- |
+| `5V+` | 2番ピンか4番ピン（5V） |
+| `GND` | 6番ピン（GND） |
+| `IN`（基板によっては `N` と表記） | 12番ピン（GPIO18）。330Ω 程度の抵抗を間に入れる |
+| `OUT` | つながない（リングをつなげるときに、次のリングの `IN` へ） |
+
+- Pi の信号は 3.3V です。5V で動かす WS2812B は 3.5V 以上を「1」と読む仕様なので、そのままでは不安定になることがあります。安定させるには、5V で動かすレベル変換 IC（74AHCT125 など）を間に入れます。
+- LED の近くで、`5V+` と `GND` の間に 1000µF 程度の電解コンデンサーを入れます。
+
+### 電源
+
+- WS2812B は1個で最大約60mA（白・最大の明るさ）流れます。40個では約2.4A です。
+- Pi Zero の 5V ピンは USB の電源入力に直接つながっていて、電流の制限がありません。LED の電流は、そのまま USB ケーブルと Micro USB コネクターを通ります。
+- `lss-light` は LED 全体の電流を色から見積もり、`light_limit`（初期値 1000mA）を超えないように暗くします。見積もりは1色あたり最大20mA で計算します。消灯中の LED にも1個あたり1mA 弱流れますが、これは含みません。
+- 電源アダプターは 5V 3A 程度のものを使ってください。`light_limit` は、アダプターの容量から Pi（約0.25A）と、同じアダプターから給電するならディスプレイの分を引いた値以下にします。
+
+### 動作の確認
+
+シリアルコンソールの `/run/lss-player.log` に、次の行が出ます。
+
+```
+lss-light: 40 LEDs, brightness 100%, limit 1000 mA
+```
+
+LED を使えなかったときは、`lss-light: LEDs: ...` の行に理由が出ます。
 
 ## SD カードの構成
 
@@ -141,11 +187,13 @@ git clone --depth 1 --branch 2021.11 https://github.com/buildroot/buildroot.git
 cp -a Raspberry-Pi-Video-Looper/board/tt_rpi buildroot/board/
 cp Raspberry-Pi-Video-Looper/configs/rpi0w_tt_defconfig buildroot/configs/
 chmod 755 buildroot/board/tt_rpi/rootfs-overlay/etc/init.d/S*
-make -C buildroot rpi0w_tt_defconfig
+make -C buildroot BR2_EXTERNAL="$PWD/Raspberry-Pi-Video-Looper/external" rpi0w_tt_defconfig
 make -C buildroot
 ```
 
 完成したイメージは `buildroot/output/images/sdcard.img` です。起動スクリプトは git 上で実行権限なしになっているため、`chmod` の行を省くと起動時に動きません。
+
+`BR2_EXTERNAL` は、LSS 独自のパッケージ（`external/`）を Buildroot に読み込ませる指定です。1回目の `make` で覚えるので、2回目からは要りません。
 
 ## カスタマイズ
 
@@ -184,6 +232,9 @@ root のパスワードは `root` です。
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画領域のマウントと、再生の開始 |
 | `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順（またはランダム）に再生し、再生できない動画を飛ばす。`config.txt` を読む |
 | `board/tt_rpi/rootfs-overlay/etc/fstab` | 各領域のマウント設定（読み取り専用） |
+| `external/` | LSS 独自の Buildroot パッケージ（`BR2_EXTERNAL`） |
+| `external/package/lss-light/src/lss-light.c` | 画面の色を読み取り、LED リングを光らせる |
+| `external/package/rpi-ws281x/` | LED を動かすライブラリ（rpi_ws281x）のビルド設定 |
 | `.github/workflows/build-lss.yml` | イメージをビルドする GitHub Actions |
 
 `configs/rpi4_tt_defconfig` と `board/tt_rpi/genimage4.cfg` は元リポジトリの Raspberry Pi 4 用設定です。LSS では使っていません。

@@ -40,7 +40,7 @@ jobs:
           chmod 755 buildroot/board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer
       - name: Build firmware and psplash
         run: |
-          make -C buildroot rpi0w_tt_defconfig
+          make -C buildroot BR2_EXTERNAL="$GITHUB_WORKSPACE/external" rpi0w_tt_defconfig
           make -C buildroot -j2
       - name: Compress bootable image
         run: |

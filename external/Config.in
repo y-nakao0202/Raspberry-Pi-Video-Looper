@@ -1,0 +1,2 @@
+source "$BR2_EXTERNAL_LSS_PATH/package/rpi-ws281x/Config.in"
+source "$BR2_EXTERNAL_LSS_PATH/package/lss-light/Config.in"

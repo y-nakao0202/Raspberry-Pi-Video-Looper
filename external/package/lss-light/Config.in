@@ -1,0 +1,8 @@
+config BR2_PACKAGE_LSS_LIGHT
+	bool "lss-light"
+	depends on BR2_PACKAGE_RPI_USERLAND
+	select BR2_PACKAGE_RPI_WS281X
+	help
+	  Lights a WS2812B LED ring on GPIO18 in the colour of the video
+	  on the screen. lss-player starts it when config.txt has
+	  light=on.
