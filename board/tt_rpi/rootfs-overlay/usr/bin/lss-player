@@ -13,9 +13,14 @@
 #   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
 #   rotate=0|90|180|270           --orientation, clockwise (default: 0)
 #   order=number|random           playing order (default: number)
-#   light=on|off                  LED ring in the video's colour (default: on)
+#   light=on|off                  LEDs in the video's colour (default: on)
 #   light_brightness=1-100        LED brightness in % (default: 100)
-#   light_limit=100-2400          LED current limit in mA (default: 1000)
+#   light_limit=100-2400          LED current limit in mA, ring and tape
+#                                 together (default: 1000)
+#   light_tape_leds=0-300         LEDs on the tape on GPIO13, 0 for no
+#                                 tape (default: 0)
+#   light_tape_order=grb|rgb|brg|bgr|gbr|rbg
+#                                 colour order of the tape (default: grb)
 # Lines that cannot be read are ignored, and logged to /run/lss-player.log.
 #
 #   lss-player          play (S91omxplayer runs it in the background)
@@ -39,6 +44,8 @@ ORDER=number
 LIGHT=on
 LIGHT_BRIGHTNESS=100
 LIGHT_LIMIT=1000
+LIGHT_TAPE_LEDS=0
+LIGHT_TAPE_ORDER=grb
 
 NL='
 '
@@ -117,6 +124,16 @@ read_config() {
                 else
                     log "config.txt: ignored: $line"
                 fi ;;
+            light_tape_leds=*)
+                if in_range "${line#*=}" 0 300; then
+                    LIGHT_TAPE_LEDS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_order=grb | light_tape_order=rgb | \
+            light_tape_order=brg | light_tape_order=bgr | \
+            light_tape_order=gbr | light_tape_order=rbg)
+                LIGHT_TAPE_ORDER=${line#*=} ;;
             *)
                 log "config.txt: ignored: $line" ;;
         esac
@@ -126,7 +143,8 @@ CONFIG_EOF
 
     log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER" \
         "light=$LIGHT light_brightness=$LIGHT_BRIGHTNESS" \
-        "light_limit=$LIGHT_LIMIT"
+        "light_limit=$LIGHT_LIMIT light_tape_leds=$LIGHT_TAPE_LEDS" \
+        "light_tape_order=$LIGHT_TAPE_ORDER"
 }
 
 # Shuffle the lines of stdin. Seeded from /dev/urandom: the Pi has no
@@ -152,11 +170,13 @@ splash() {
     /usr/bin/psplash-write "$1" 2>/dev/null || true
 }
 
-# Light the LED ring in the colour of the video (lss-light)
+# Light the LED ring, and the tape if there is one, in the colour of
+# the video (lss-light)
 start_light() {
     [ "$LIGHT" = on ] && [ -x "$LIGHT_BIN" ] || return 0
 
     "$LIGHT_BIN" -b "$LIGHT_BRIGHTNESS" -l "$LIGHT_LIMIT" \
+        -t "$LIGHT_TAPE_LEDS" -o "$LIGHT_TAPE_ORDER" \
         </dev/null >/dev/null 2>>"$LOG" &
     LIGHT_PID=$!
 }

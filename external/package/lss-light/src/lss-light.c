@@ -1,18 +1,24 @@
 /*
- * lss-light: light a WS2812B LED ring in the colour of the video.
+ * lss-light: light a WS2812B LED ring, and an LED tape if there is one,
+ * in the colour of the video.
  *
  * Several times a second, take a small snapshot of the display (with the
  * video, as the GPU puts it on the screen), average its colour, and fade
- * the LEDs to it. All the LEDs show the same colour.
+ * the LEDs to it. All the LEDs, ring and tape, show the same colour.
  *
- * The LED data goes out on GPIO18 through PWM and DMA (the rpi_ws281x
- * library). The PWM clock does not change with the CPU or GPU speed, so
- * the ondemand governor does not upset the LED timing.
+ * The LED data goes out through PWM and DMA (the rpi_ws281x library):
+ * the ring on GPIO18 (PWM channel 0), the tape on GPIO13 (PWM channel 1).
+ * The PWM clock does not change with the CPU or GPU speed, so the
+ * ondemand governor does not upset the LED timing.
  *
- *   lss-light [-n leds] [-b brightness] [-l limit]
- *     -n  number of LEDs (default 40)
+ *   lss-light [-n leds] [-t leds] [-o order] [-b brightness] [-l limit]
+ *     -n  number of LEDs on the ring (default 40)
+ *     -t  number of LEDs on the tape, 0 for none (default 0)
+ *     -o  colour order of the tape: grb, rgb, brg, bgr, gbr or rbg
+ *         (default grb, as on the WS2812B)
  *     -b  brightness, 1-100 % (default 100)
- *     -l  current limit for all the LEDs together, in mA (default 1000)
+ *     -l  current limit for all the LEDs together, ring and tape,
+ *         in mA (default 1000)
  *
  * On SIGTERM or SIGINT the LEDs are turned off before exiting.
  */
@@ -31,8 +37,12 @@
 #include <bcm_host.h>
 #include <ws2811.h>
 
-#define GPIO_PIN        18
+#define RING_GPIO       18      /* PWM channel 0, header pin 12 */
+#define TAPE_GPIO       13      /* PWM channel 1, header pin 33 */
 #define DMA_CHANNEL     10
+
+#define RING            0
+#define TAPE            1
 
 /* The GPU scales the whole display down to this size. The width is a
  * multiple of 16, as the GPU wants for the row length. */
@@ -65,11 +75,39 @@ static void on_signal(int sig)
 static void usage(void)
 {
     fprintf(stderr,
-            "usage: lss-light [-n leds] [-b brightness] [-l limit]\n"
-            "  -n  number of LEDs (default 40)\n"
+            "usage: lss-light [-n leds] [-t leds] [-o order]"
+            " [-b brightness] [-l limit]\n"
+            "  -n  number of LEDs on the ring (default 40)\n"
+            "  -t  number of LEDs on the tape, 0 for none (default 0)\n"
+            "  -o  colour order of the tape: grb, rgb, brg, bgr, gbr, rbg"
+            " (default grb)\n"
             "  -b  brightness, 1-100 %% (default 100)\n"
             "  -l  current limit for all the LEDs, in mA (default 1000)\n");
     exit(2);
+}
+
+static const struct {
+    const char *name;
+    int strip_type;
+} orders[] = {
+    { "grb", WS2811_STRIP_GRB },
+    { "rgb", WS2811_STRIP_RGB },
+    { "brg", WS2811_STRIP_BRG },
+    { "bgr", WS2811_STRIP_BGR },
+    { "gbr", WS2811_STRIP_GBR },
+    { "rbg", WS2811_STRIP_RBG },
+};
+
+static int strip_type(const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(orders) / sizeof(orders[0]); i++)
+        if (!strcmp(name, orders[i].name))
+            return orders[i].strip_type;
+
+    usage();
+    return 0;
 }
 
 static int number(const char *s, int min, int max)
@@ -177,19 +215,21 @@ static int snapshot_colour(struct snapshot *s, float rgb[3])
 }
 
 /* Show one colour (linear 0..1) on all the LEDs, at the brightness, and
- * dimmed further if the LEDs would draw more than limit_ma. */
+ * dimmed further if the LEDs, ring and tape together, would draw more
+ * than limit_ma. */
 static int show(ws2811_t *leds, const float rgb[3], int brightness,
                 int limit_ma)
 {
-    ws2811_channel_t *ch = &leds->channel[0];
+    int count = leds->channel[RING].count + leds->channel[TAPE].count;
+    ws2811_led_t colour;
     float v[3], ma;
     uint8_t out[3];
-    int c, i;
+    int c, ch, i;
 
     for (c = 0; c < 3; c++)
         v[c] = rgb[c] * 255.0f * brightness / 100.0f;
 
-    ma = (v[0] + v[1] + v[2]) / 255.0f * MA_PER_COLOUR * ch->count;
+    ma = (v[0] + v[1] + v[2]) / 255.0f * MA_PER_COLOUR * count;
     if (ma > limit_ma)
         for (c = 0; c < 3; c++)
             v[c] *= limit_ma / ma;
@@ -201,9 +241,12 @@ static int show(ws2811_t *leds, const float rgb[3], int brightness,
         out[c] = n < 0 ? 0 : n > 255 ? 255 : n;
     }
 
-    for (i = 0; i < ch->count; i++)
-        ch->leds[i] = (ws2811_led_t)out[0] << 16 |
-                      (ws2811_led_t)out[1] << 8 | out[2];
+    /* The library puts the colours in each strip's own order */
+    colour = (ws2811_led_t)out[0] << 16 | (ws2811_led_t)out[1] << 8 | out[2];
+
+    for (ch = RING; ch <= TAPE; ch++)
+        for (i = 0; i < leds->channel[ch].count; i++)
+            leds->channel[ch].leds[i] = colour;
 
     return ws2811_render(leds) == WS2811_SUCCESS ? 0 : -1;
 }
@@ -217,12 +260,19 @@ int main(int argc, char **argv)
     struct timespec next, now;
     float target[3] = { 0, 0, 0 };
     float shown[3] = { 0, 0, 0 };
-    int count = 40, brightness = 100, limit_ma = 1000;
+    int ring = 40, tape = 0, tape_type = WS2811_STRIP_GRB;
+    const char *tape_order = "grb";
+    int brightness = 100, limit_ma = 1000;
     int frame = 0, opt, c, i;
 
-    while ((opt = getopt(argc, argv, "n:b:l:")) != -1) {
+    while ((opt = getopt(argc, argv, "n:t:o:b:l:")) != -1) {
         switch (opt) {
-        case 'n': count = number(optarg, 1, 1000); break;
+        case 'n': ring = number(optarg, 1, 1000); break;
+        case 't': tape = number(optarg, 0, 1000); break;
+        case 'o':
+            tape_type = strip_type(optarg);
+            tape_order = optarg;
+            break;
         case 'b': brightness = number(optarg, 1, 100); break;
         case 'l': limit_ma = number(optarg, 1, 100000); break;
         default: usage();
@@ -235,10 +285,18 @@ int main(int argc, char **argv)
     memset(&leds, 0, sizeof(leds));
     leds.freq = WS2811_TARGET_FREQ;
     leds.dmanum = DMA_CHANNEL;
-    leds.channel[0].gpionum = GPIO_PIN;
-    leds.channel[0].count = count;
-    leds.channel[0].strip_type = WS2812_STRIP;
-    leds.channel[0].brightness = 255;
+    leds.channel[RING].gpionum = RING_GPIO;
+    leds.channel[RING].count = ring;
+    leds.channel[RING].strip_type = WS2812_STRIP;
+    leds.channel[RING].brightness = 255;
+
+    /* With no tape, GPIO13 is left alone */
+    if (tape) {
+        leds.channel[TAPE].gpionum = TAPE_GPIO;
+        leds.channel[TAPE].count = tape;
+        leds.channel[TAPE].strip_type = tape_type;
+        leds.channel[TAPE].brightness = 255;
+    }
 
     ret = ws2811_init(&leds);
     if (ret != WS2811_SUCCESS) {
@@ -260,8 +318,14 @@ int main(int argc, char **argv)
 
     bcm_host_init();
 
-    fprintf(stderr, "lss-light: %d LEDs, brightness %d%%, limit %d mA\n",
-            count, brightness, limit_ma);
+    if (tape)
+        fprintf(stderr, "lss-light: ring %d LEDs, tape %d LEDs (%s),"
+                " brightness %d%%, limit %d mA\n",
+                ring, tape, tape_order, brightness, limit_ma);
+    else
+        fprintf(stderr, "lss-light: ring %d LEDs, no tape,"
+                " brightness %d%%, limit %d mA\n",
+                ring, brightness, limit_ma);
 
     clock_gettime(CLOCK_MONOTONIC, &next);
 
@@ -293,7 +357,9 @@ int main(int argc, char **argv)
     }
 
     /* Turn the LEDs off */
-    memset(leds.channel[0].leds, 0, sizeof(ws2811_led_t) * count);
+    for (i = RING; i <= TAPE; i++)
+        memset(leds.channel[i].leds, 0,
+               sizeof(ws2811_led_t) * leds.channel[i].count);
     ws2811_render(&leds);
     ws2811_wait(&leds);
     ws2811_fini(&leds);
