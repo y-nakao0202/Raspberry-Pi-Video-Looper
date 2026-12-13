@@ -13,16 +13,22 @@
 #   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
 #   rotate=0|90|180|270           --orientation, clockwise (default: 0)
 #   order=number|random           playing order (default: number)
-#   light=on|off                  LEDs in the video's colour (default: on)
-#   light_brightness=1-100        LED brightness in % (default: 100)
-#   light_limit=100-2400          LED current limit in mA, ring and tape
-#                                 together (default: 1000)
-#   light_ring_leds=0-300         LEDs on the ring on GPIO18, 0 for no
-#                                 ring (default: 40)
-#   light_tape_leds=0-300         LEDs on the tape on GPIO13, 0 for no
-#                                 tape (default: 56)
+#   light_ring_color=video|off|#RRGGBB
+#                                 LED ring (GPIO18): the video's colour,
+#                                 off, or a fixed colour (default: video)
+#   light_ring_brightness=1-100   LED ring brightness in % (default: 100)
+#   light_ring_leds=0-300         LEDs on the ring, 0 for no ring
+#                                 (default: 40)
+#   light_tape_color=video|off|#RRGGBB
+#                                 LED tape (GPIO13), as the ring
+#                                 (default: video)
+#   light_tape_brightness=1-100   LED tape brightness in % (default: 100)
+#   light_tape_leds=0-300         LEDs on the tape, 0 for no tape
+#                                 (default: 56)
 #   light_tape_order=grb|rgb|brg|bgr|gbr|rbg
 #                                 colour order of the tape (default: grb)
+#   light_limit=100-2400          LED current limit in mA, ring and tape
+#                                 together (default: 1000)
 # Lines that cannot be read are ignored, and logged to /run/lss-player.log.
 #
 #   lss-player          play (S91omxplayer runs it in the background)
@@ -43,12 +49,14 @@ LOG=/run/lss-player.log
 FIT=stretch
 ROTATE=0
 ORDER=number
-LIGHT=on
-LIGHT_BRIGHTNESS=100
-LIGHT_LIMIT=1000
+LIGHT_RING_COLOR=video
+LIGHT_RING_BRIGHTNESS=100
 LIGHT_RING_LEDS=40
+LIGHT_TAPE_COLOR=video
+LIGHT_TAPE_BRIGHTNESS=100
 LIGHT_TAPE_LEDS=56
 LIGHT_TAPE_ORDER=grb
+LIGHT_LIMIT=1000
 
 NL='
 '
@@ -93,6 +101,16 @@ in_range() {
     [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
 }
 
+# True if $1 is video, off or a colour code RRGGBB (in lower case)
+is_colour() {
+    case "$1" in
+        video | off | [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+            return 0 ;;
+    esac
+
+    return 1
+}
+
 read_config() {
     [ -f "$CONFIG" ] || return 0
 
@@ -102,6 +120,13 @@ read_config() {
     # Spaces and upper/lower case do not matter.
     while IFS= read -r line; do
         line=${line#"$bom"}
+
+        # A colour code starts with #, which is not a comment there
+        case "$line" in
+            light_ring_color=\#* | light_tape_color=\#*)
+                line=${line%%=*}=${line#*=#} ;;
+        esac
+
         line=${line%%#*}
 
         [ -n "$line" ] || continue
@@ -113,23 +138,33 @@ read_config() {
                 ROTATE=${line#*=} ;;
             order=number | order=random)
                 ORDER=${line#*=} ;;
-            light=on | light=off)
-                LIGHT=${line#*=} ;;
-            light_brightness=*)
-                if in_range "${line#*=}" 1 100; then
-                    LIGHT_BRIGHTNESS=${line#*=}
+            light_ring_color=*)
+                if is_colour "${line#*=}"; then
+                    LIGHT_RING_COLOR=${line#*=}
                 else
                     log "config.txt: ignored: $line"
                 fi ;;
-            light_limit=*)
-                if in_range "${line#*=}" 100 2400; then
-                    LIGHT_LIMIT=${line#*=}
+            light_ring_brightness=*)
+                if in_range "${line#*=}" 1 100; then
+                    LIGHT_RING_BRIGHTNESS=${line#*=}
                 else
                     log "config.txt: ignored: $line"
                 fi ;;
             light_ring_leds=*)
                 if in_range "${line#*=}" 0 300; then
                     LIGHT_RING_LEDS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_color=*)
+                if is_colour "${line#*=}"; then
+                    LIGHT_TAPE_COLOR=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_brightness=*)
+                if in_range "${line#*=}" 1 100; then
+                    LIGHT_TAPE_BRIGHTNESS=${line#*=}
                 else
                     log "config.txt: ignored: $line"
                 fi ;;
@@ -143,6 +178,12 @@ read_config() {
             light_tape_order=brg | light_tape_order=bgr | \
             light_tape_order=gbr | light_tape_order=rbg)
                 LIGHT_TAPE_ORDER=${line#*=} ;;
+            light_limit=*)
+                if in_range "${line#*=}" 100 2400; then
+                    LIGHT_LIMIT=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
             *)
                 log "config.txt: ignored: $line" ;;
         esac
@@ -151,9 +192,13 @@ $(tr -d '\r \t' < "$CONFIG" | tr 'A-Z' 'a-z')
 CONFIG_EOF
 
     log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER" \
-        "light=$LIGHT light_brightness=$LIGHT_BRIGHTNESS" \
-        "light_limit=$LIGHT_LIMIT light_ring_leds=$LIGHT_RING_LEDS" \
-        "light_tape_leds=$LIGHT_TAPE_LEDS light_tape_order=$LIGHT_TAPE_ORDER"
+        "light_ring_color=$LIGHT_RING_COLOR" \
+        "light_ring_brightness=$LIGHT_RING_BRIGHTNESS" \
+        "light_ring_leds=$LIGHT_RING_LEDS" \
+        "light_tape_color=$LIGHT_TAPE_COLOR" \
+        "light_tape_brightness=$LIGHT_TAPE_BRIGHTNESS" \
+        "light_tape_leds=$LIGHT_TAPE_LEDS" \
+        "light_tape_order=$LIGHT_TAPE_ORDER light_limit=$LIGHT_LIMIT"
 }
 
 # Shuffle the lines of stdin. Seeded from /dev/urandom: the Pi has no
@@ -179,18 +224,23 @@ splash() {
     /usr/bin/psplash-write "$1" 2>/dev/null || true
 }
 
-# Light the LED ring and tape in the colour of the video (lss-light).
+# Light the LED ring and tape (lss-light): in the colour of the video,
+# a fixed colour, or off (lss-light then turns them off and ends).
 # The video does not wait for it: if it fails, the videos play on.
 start_light() {
-    [ "$LIGHT" = on ] && [ -x "$LIGHT_BIN" ] || return 0
+    [ -x "$LIGHT_BIN" ] || return 0
 
     if [ "$LIGHT_RING_LEDS" -eq 0 ] && [ "$LIGHT_TAPE_LEDS" -eq 0 ]; then
         log "light: no LEDs (light_ring_leds=0, light_tape_leds=0)"
         return 0
     fi
 
-    "$LIGHT_BIN" -b "$LIGHT_BRIGHTNESS" -l "$LIGHT_LIMIT" \
-        -n "$LIGHT_RING_LEDS" -t "$LIGHT_TAPE_LEDS" -o "$LIGHT_TAPE_ORDER" \
+    "$LIGHT_BIN" \
+        -n "$LIGHT_RING_LEDS" -c "$LIGHT_RING_COLOR" \
+        -b "$LIGHT_RING_BRIGHTNESS" \
+        -t "$LIGHT_TAPE_LEDS" -C "$LIGHT_TAPE_COLOR" \
+        -B "$LIGHT_TAPE_BRIGHTNESS" -o "$LIGHT_TAPE_ORDER" \
+        -l "$LIGHT_LIMIT" \
         </dev/null >/dev/null 2>>"$LOG" &
     LIGHT_PID=$!
 }

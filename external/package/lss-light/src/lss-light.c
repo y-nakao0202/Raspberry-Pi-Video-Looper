@@ -1,31 +1,42 @@
 /*
- * lss-light: light a WS2812B LED ring and an LED tape in the colour of
- * the video. Either can be left out.
+ * lss-light: light a WS2812B LED ring and an LED tape. Each shows the
+ * colour of the video, a fixed colour, or nothing, at its own
+ * brightness. Either can be left out.
  *
- * Several times a second, take a small snapshot of the display (with the
- * video, as the GPU puts it on the screen), average its colour, and fade
- * the LEDs to it. All the LEDs, ring and tape, show the same colour.
+ * For the colour of the video, take a small snapshot of the display
+ * several times a second (with the video, as the GPU puts it on the
+ * screen) and average its colour. All the LEDs of a strip show the same
+ * colour, and fade to a new one.
  *
  * The LED data goes out through PWM and DMA (the rpi_ws281x library):
  * the ring on GPIO18 (PWM channel 0), the tape on GPIO13 (PWM channel 1).
  * The PWM clock does not change with the CPU or GPU speed, so the
  * ondemand governor does not upset the LED timing.
  *
- *   lss-light [-n leds] [-t leds] [-o order] [-b brightness] [-l limit]
- *     -n  number of LEDs on the ring, 0 for none (default 40)
- *     -t  number of LEDs on the tape, 0 for none (default 0)
- *     -o  colour order of the tape: grb, rgb, brg, bgr, gbr or rbg
- *         (default grb, as on the WS2812B)
- *     -b  brightness, 1-100 % (default 100)
- *     -l  current limit for all the LEDs together, ring and tape,
- *         in mA (default 1000)
+ *   lss-light [options]
+ *     -n leds     LEDs on the ring, 0 for none (default 40)
+ *     -c colour   colour of the ring: video, off, or a colour code
+ *                 RRGGBB (default video)
+ *     -b percent  brightness of the ring, 1-100 (default 100)
+ *     -t leds     LEDs on the tape, 0 for none (default 0)
+ *     -C colour   colour of the tape, as -c (default video)
+ *     -B percent  brightness of the tape, 1-100 (default 100)
+ *     -o order    colour order of the tape: grb, rgb, brg, bgr, gbr or
+ *                 rbg (default grb, as on the WS2812B)
+ *     -l mA       current limit for all the LEDs together, ring and
+ *                 tape (default 1000)
+ *
+ * A colour code is taken as a colour on the screen: it goes through the
+ * same gamma as the video, so that ff8000 is the orange of the video.
  *
  * The LEDs cannot tell whether they are there: one that is not there
  * just gets data that no one reads, and the limit still counts it.
  *
- * On SIGTERM or SIGINT the LEDs are turned off before exiting.
+ * On SIGTERM or SIGINT the LEDs are turned off before exiting. With
+ * nothing to light, the LEDs are turned off and lss-light exits.
  */
 
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <signal.h>
@@ -46,6 +57,7 @@
 
 #define RING            0
 #define TAPE            1
+#define STRIPS          2
 
 /* The GPU scales the whole display down to this size. The width is a
  * multiple of 16, as the GPU wants for the row length. */
@@ -57,15 +69,33 @@
 #define FRAME_NS        33333333L
 #define SNAP_EVERY      3
 
+/* With no video colour, once the fade is over: one update a second */
+#define IDLE_NS         1000000000L
+
 /* Share of the way to the new colour per update. About 0.2 s to get
  * most of the way: no flicker, but a scene change still shows. */
 #define FADE            0.18f
+
+/* Below this, in linear light, the fade is over */
+#define SETTLED         0.0005f
 
 /* Video is gamma encoded, LED brightness is linear */
 #define GAMMA           2.2f
 
 /* A WS2812B draws about 20 mA per colour at full brightness */
 #define MA_PER_COLOUR   20.0f
+
+enum mode { VIDEO, FIXED, OFF };
+
+struct strip {
+    const char *name;
+    int count;
+    enum mode mode;
+    const char *colour;         /* as given, for the log */
+    float fixed[3];             /* FIXED: linear 0..1 */
+    int brightness;
+    float shown[3];             /* linear 0..1, before brightness */
+};
 
 static volatile sig_atomic_t stopping;
 
@@ -78,13 +108,18 @@ static void on_signal(int sig)
 static void usage(void)
 {
     fprintf(stderr,
-            "usage: lss-light [-n leds] [-t leds] [-o order]"
-            " [-b brightness] [-l limit]\n"
-            "  -n  number of LEDs on the ring, 0 for none (default 40)\n"
-            "  -t  number of LEDs on the tape, 0 for none (default 0)\n"
+            "usage: lss-light [-n leds] [-c colour] [-b percent]"
+            " [-t leds] [-C colour] [-B percent] [-o order] [-l mA]\n"
+            "  -n  LEDs on the ring, 0 for none (default 40)\n"
+            "  -c  colour of the ring: video, off or RRGGBB"
+            " (default video)\n"
+            "  -b  brightness of the ring, 1-100 (default 100)\n"
+            "  -t  LEDs on the tape, 0 for none (default 0)\n"
+            "  -C  colour of the tape: video, off or RRGGBB"
+            " (default video)\n"
+            "  -B  brightness of the tape, 1-100 (default 100)\n"
             "  -o  colour order of the tape: grb, rgb, brg, bgr, gbr, rbg"
             " (default grb)\n"
-            "  -b  brightness, 1-100 %% (default 100)\n"
             "  -l  current limit for all the LEDs, in mA (default 1000)\n");
     exit(2);
 }
@@ -125,6 +160,42 @@ static int number(const char *s, int min, int max)
         usage();
 
     return (int)v;
+}
+
+/* video, off, or a colour code RRGGBB (a # in front is allowed) */
+static void colour(struct strip *st, const char *s)
+{
+    unsigned long code;
+    int c;
+
+    st->colour = s;
+
+    if (!strcmp(s, "video")) {
+        st->mode = VIDEO;
+        return;
+    }
+
+    if (!strcmp(s, "off")) {
+        st->mode = OFF;
+        return;
+    }
+
+    if (*s == '#')
+        s++;
+
+    if (strlen(s) != 6)
+        usage();
+
+    for (c = 0; c < 6; c++)
+        if (!isxdigit((unsigned char)s[c]))
+            usage();
+
+    code = strtoul(s, NULL, 16);
+
+    st->mode = FIXED;
+    for (c = 0; c < 3; c++)
+        st->fixed[c] = powf(((code >> (16 - 8 * c)) & 0xff) / 255.0f,
+                            GAMMA);
 }
 
 static void add_ns(struct timespec *t, long ns)
@@ -217,66 +288,86 @@ static int snapshot_colour(struct snapshot *s, float rgb[3])
     return 0;
 }
 
-/* Show one colour (linear 0..1) on all the LEDs, at the brightness, and
- * dimmed further if the LEDs, ring and tape together, would draw more
- * than limit_ma. */
-static int show(ws2811_t *leds, const float rgb[3], int brightness,
-                int limit_ma)
+/* Show each strip's colour at its brightness, all dimmed alike if the
+ * LEDs, ring and tape together, would draw more than limit_ma. */
+static int show(ws2811_t *leds, const struct strip st[STRIPS], int limit_ma)
 {
-    int count = leds->channel[RING].count + leds->channel[TAPE].count;
-    ws2811_led_t colour;
-    float v[3], ma;
-    uint8_t out[3];
-    int c, ch, i;
+    float v[STRIPS][3], ma = 0;
+    int s, c, i;
 
-    for (c = 0; c < 3; c++)
-        v[c] = rgb[c] * 255.0f * brightness / 100.0f;
-
-    ma = (v[0] + v[1] + v[2]) / 255.0f * MA_PER_COLOUR * count;
-    if (ma > limit_ma)
+    for (s = 0; s < STRIPS; s++) {
         for (c = 0; c < 3; c++)
-            v[c] *= limit_ma / ma;
+            v[s][c] = st[s].shown[c] * 255.0f * st[s].brightness / 100.0f;
 
-    for (c = 0; c < 3; c++) {
-        /* Round down: never above the limit */
-        int n = (int)v[c];
-
-        out[c] = n < 0 ? 0 : n > 255 ? 255 : n;
+        ma += (v[s][0] + v[s][1] + v[s][2]) / 255.0f * MA_PER_COLOUR *
+              st[s].count;
     }
 
-    /* The library puts the colours in each strip's own order */
-    colour = (ws2811_led_t)out[0] << 16 | (ws2811_led_t)out[1] << 8 | out[2];
+    for (s = 0; s < STRIPS; s++) {
+        uint8_t out[3];
+        ws2811_led_t led;
 
-    for (ch = RING; ch <= TAPE; ch++)
-        for (i = 0; i < leds->channel[ch].count; i++)
-            leds->channel[ch].leds[i] = colour;
+        for (c = 0; c < 3; c++) {
+            float f = ma > limit_ma ? v[s][c] * limit_ma / ma : v[s][c];
+            /* Round down: never above the limit */
+            int n = (int)f;
+
+            out[c] = n < 0 ? 0 : n > 255 ? 255 : n;
+        }
+
+        /* The library puts the colours in each strip's own order */
+        led = (ws2811_led_t)out[0] << 16 | (ws2811_led_t)out[1] << 8 |
+              out[2];
+
+        for (i = 0; i < leds->channel[s].count; i++)
+            leds->channel[s].leds[i] = led;
+    }
 
     return ws2811_render(leds) == WS2811_SUCCESS ? 0 : -1;
+}
+
+static void describe(const struct strip *st, const char *order)
+{
+    if (!st->count)
+        fprintf(stderr, "%s: none", st->name);
+    else if (st->mode == OFF)
+        fprintf(stderr, "%s: %d LEDs%s%s%s, off", st->name, st->count,
+                order ? " (" : "", order ? order : "", order ? ")" : "");
+    else
+        fprintf(stderr, "%s: %d LEDs%s%s%s, %s, %d%%", st->name, st->count,
+                order ? " (" : "", order ? order : "", order ? ")" : "",
+                st->colour, st->brightness);
 }
 
 int main(int argc, char **argv)
 {
     static struct snapshot snap;
+    static const float black[3] = { 0, 0, 0 };
+    struct strip st[STRIPS] = {
+        { "ring", 40, VIDEO, "video", { 0, 0, 0 }, 100, { 0, 0, 0 } },
+        { "tape", 0, VIDEO, "video", { 0, 0, 0 }, 100, { 0, 0, 0 } },
+    };
     ws2811_t leds;
     ws2811_return_t ret;
     struct sigaction sa;
     struct timespec next, now;
-    float target[3] = { 0, 0, 0 };
-    float shown[3] = { 0, 0, 0 };
-    int ring = 40, tape = 0, tape_type = WS2811_STRIP_GRB;
+    float video[3] = { 0, 0, 0 };
     const char *tape_order = "grb";
-    int brightness = 100, limit_ma = 1000;
-    int frame = 0, opt, c, i;
+    int tape_type = WS2811_STRIP_GRB, limit_ma = 1000;
+    int need_video = 0, lit = 0, frame = 0, opt, s, c, i;
 
-    while ((opt = getopt(argc, argv, "n:t:o:b:l:")) != -1) {
+    while ((opt = getopt(argc, argv, "n:c:b:t:C:B:o:l:")) != -1) {
         switch (opt) {
-        case 'n': ring = number(optarg, 0, 1000); break;
-        case 't': tape = number(optarg, 0, 1000); break;
+        case 'n': st[RING].count = number(optarg, 0, 1000); break;
+        case 'c': colour(&st[RING], optarg); break;
+        case 'b': st[RING].brightness = number(optarg, 1, 100); break;
+        case 't': st[TAPE].count = number(optarg, 0, 1000); break;
+        case 'C': colour(&st[TAPE], optarg); break;
+        case 'B': st[TAPE].brightness = number(optarg, 1, 100); break;
         case 'o':
             tape_type = strip_type(optarg);
             tape_order = optarg;
             break;
-        case 'b': brightness = number(optarg, 1, 100); break;
         case 'l': limit_ma = number(optarg, 1, 100000); break;
         default: usage();
         }
@@ -285,9 +376,18 @@ int main(int argc, char **argv)
     if (optind != argc)
         usage();
 
-    if (!ring && !tape) {
+    if (!st[RING].count && !st[TAPE].count) {
         fprintf(stderr, "lss-light: no LEDs\n");
         return 0;
+    }
+
+    for (s = 0; s < STRIPS; s++) {
+        if (!st[s].count)
+            continue;
+        if (st[s].mode == VIDEO)
+            need_video = 1;
+        if (st[s].mode != OFF)
+            lit = 1;
     }
 
     memset(&leds, 0, sizeof(leds));
@@ -296,16 +396,16 @@ int main(int argc, char **argv)
 
     /* A pin with no LEDs is left alone. The library takes a tape on
      * channel 1 with nothing on channel 0. */
-    if (ring) {
+    if (st[RING].count) {
         leds.channel[RING].gpionum = RING_GPIO;
-        leds.channel[RING].count = ring;
+        leds.channel[RING].count = st[RING].count;
         leds.channel[RING].strip_type = WS2812_STRIP;
         leds.channel[RING].brightness = 255;
     }
 
-    if (tape) {
+    if (st[TAPE].count) {
         leds.channel[TAPE].gpionum = TAPE_GPIO;
-        leds.channel[TAPE].count = tape;
+        leds.channel[TAPE].count = st[TAPE].count;
         leds.channel[TAPE].strip_type = tape_type;
         leds.channel[TAPE].brightness = 255;
     }
@@ -317,6 +417,21 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    fprintf(stderr, "lss-light: ");
+    describe(&st[RING], NULL);
+    fprintf(stderr, "; ");
+    describe(&st[TAPE], tape_order);
+    fprintf(stderr, "; limit %d mA\n", limit_ma);
+
+    if (!lit) {
+        /* The buffers start black: make sure the LEDs are off */
+        ws2811_render(&leds);
+        ws2811_wait(&leds);
+        ws2811_fini(&leds);
+        fprintf(stderr, "lss-light: all off\n");
+        return 0;
+    }
+
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
@@ -325,30 +440,40 @@ int main(int argc, char **argv)
     /* The video comes first */
     setpriority(PRIO_PROCESS, 0, 10);
 
-    for (i = 0; i < 256; i++)
-        snap.linear[i] = powf(i / 255.0f, GAMMA);
+    if (need_video) {
+        for (i = 0; i < 256; i++)
+            snap.linear[i] = powf(i / 255.0f, GAMMA);
 
-    bcm_host_init();
-
-    fprintf(stderr, "lss-light: ring %d LEDs, tape %d LEDs (%s),"
-            " brightness %d%%, limit %d mA\n",
-            ring, tape, tape_order, brightness, limit_ma);
+        bcm_host_init();
+    }
 
     clock_gettime(CLOCK_MONOTONIC, &next);
 
     while (!stopping) {
-        if (frame++ % SNAP_EVERY == 0)
-            snapshot_colour(&snap, target);
+        int moving = 0;
 
-        for (c = 0; c < 3; c++)
-            shown[c] += (target[c] - shown[c]) * FADE;
+        if (need_video && frame++ % SNAP_EVERY == 0)
+            snapshot_colour(&snap, video);
 
-        if (show(&leds, shown, brightness, limit_ma) < 0) {
+        for (s = 0; s < STRIPS; s++) {
+            const float *target = st[s].mode == VIDEO ? video :
+                                  st[s].mode == FIXED ? st[s].fixed : black;
+
+            for (c = 0; c < 3; c++) {
+                float d = target[c] - st[s].shown[c];
+
+                st[s].shown[c] += d * FADE;
+                if (fabsf(d) > SETTLED)
+                    moving = 1;
+            }
+        }
+
+        if (show(&leds, st, limit_ma) < 0) {
             fprintf(stderr, "lss-light: could not update the LEDs\n");
             break;
         }
 
-        add_ns(&next, FRAME_NS);
+        add_ns(&next, need_video || moving ? FRAME_NS : IDLE_NS);
 
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (before(&next, &now)) {
@@ -364,15 +489,17 @@ int main(int argc, char **argv)
     }
 
     /* Turn the LEDs off */
-    for (i = RING; i <= TAPE; i++)
-        memset(leds.channel[i].leds, 0,
-               sizeof(ws2811_led_t) * leds.channel[i].count);
+    for (s = 0; s < STRIPS; s++)
+        memset(leds.channel[s].leds, 0,
+               sizeof(ws2811_led_t) * leds.channel[s].count);
     ws2811_render(&leds);
     ws2811_wait(&leds);
     ws2811_fini(&leds);
 
-    snapshot_close(&snap);
-    bcm_host_deinit();
+    if (need_video) {
+        snapshot_close(&snap);
+        bcm_host_deinit();
+    }
 
     return 0;
 }
