@@ -9,12 +9,15 @@ LSS_LIGHT_SITE = $(BR2_EXTERNAL_LSS_PATH)/package/lss-light/src
 LSS_LIGHT_SITE_METHOD = local
 LSS_LIGHT_DEPENDENCIES = host-pkgconf rpi-userland rpi-ws281x
 
+# The dispmanx calls live in libvchostif.so in Buildroot's rpi-userland,
+# and bcm_host.pc does not list it: the linker wants it named itself.
 define LSS_LIGHT_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -Wall -Wextra \
 		`$(PKG_CONFIG_HOST_BINARY) --cflags bcm_host libws2811` \
 		-o $(@D)/lss-light $(@D)/lss-light.c \
 		$(TARGET_LDFLAGS) \
-		`$(PKG_CONFIG_HOST_BINARY) --libs bcm_host libws2811` -lm
+		`$(PKG_CONFIG_HOST_BINARY) --libs bcm_host libws2811` \
+		-lvchostif -lm
 endef
 
 define LSS_LIGHT_INSTALL_TARGET_CMDS
