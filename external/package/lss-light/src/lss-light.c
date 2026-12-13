@@ -1,6 +1,6 @@
 /*
- * lss-light: light a WS2812B LED ring, and an LED tape if there is one,
- * in the colour of the video.
+ * lss-light: light a WS2812B LED ring and an LED tape in the colour of
+ * the video. Either can be left out.
  *
  * Several times a second, take a small snapshot of the display (with the
  * video, as the GPU puts it on the screen), average its colour, and fade
@@ -12,13 +12,16 @@
  * ondemand governor does not upset the LED timing.
  *
  *   lss-light [-n leds] [-t leds] [-o order] [-b brightness] [-l limit]
- *     -n  number of LEDs on the ring (default 40)
+ *     -n  number of LEDs on the ring, 0 for none (default 40)
  *     -t  number of LEDs on the tape, 0 for none (default 0)
  *     -o  colour order of the tape: grb, rgb, brg, bgr, gbr or rbg
  *         (default grb, as on the WS2812B)
  *     -b  brightness, 1-100 % (default 100)
  *     -l  current limit for all the LEDs together, ring and tape,
  *         in mA (default 1000)
+ *
+ * The LEDs cannot tell whether they are there: one that is not there
+ * just gets data that no one reads, and the limit still counts it.
  *
  * On SIGTERM or SIGINT the LEDs are turned off before exiting.
  */
@@ -77,7 +80,7 @@ static void usage(void)
     fprintf(stderr,
             "usage: lss-light [-n leds] [-t leds] [-o order]"
             " [-b brightness] [-l limit]\n"
-            "  -n  number of LEDs on the ring (default 40)\n"
+            "  -n  number of LEDs on the ring, 0 for none (default 40)\n"
             "  -t  number of LEDs on the tape, 0 for none (default 0)\n"
             "  -o  colour order of the tape: grb, rgb, brg, bgr, gbr, rbg"
             " (default grb)\n"
@@ -267,7 +270,7 @@ int main(int argc, char **argv)
 
     while ((opt = getopt(argc, argv, "n:t:o:b:l:")) != -1) {
         switch (opt) {
-        case 'n': ring = number(optarg, 1, 1000); break;
+        case 'n': ring = number(optarg, 0, 1000); break;
         case 't': tape = number(optarg, 0, 1000); break;
         case 'o':
             tape_type = strip_type(optarg);
@@ -282,15 +285,24 @@ int main(int argc, char **argv)
     if (optind != argc)
         usage();
 
+    if (!ring && !tape) {
+        fprintf(stderr, "lss-light: no LEDs\n");
+        return 0;
+    }
+
     memset(&leds, 0, sizeof(leds));
     leds.freq = WS2811_TARGET_FREQ;
     leds.dmanum = DMA_CHANNEL;
-    leds.channel[RING].gpionum = RING_GPIO;
-    leds.channel[RING].count = ring;
-    leds.channel[RING].strip_type = WS2812_STRIP;
-    leds.channel[RING].brightness = 255;
 
-    /* With no tape, GPIO13 is left alone */
+    /* A pin with no LEDs is left alone. The library takes a tape on
+     * channel 1 with nothing on channel 0. */
+    if (ring) {
+        leds.channel[RING].gpionum = RING_GPIO;
+        leds.channel[RING].count = ring;
+        leds.channel[RING].strip_type = WS2812_STRIP;
+        leds.channel[RING].brightness = 255;
+    }
+
     if (tape) {
         leds.channel[TAPE].gpionum = TAPE_GPIO;
         leds.channel[TAPE].count = tape;
@@ -318,14 +330,9 @@ int main(int argc, char **argv)
 
     bcm_host_init();
 
-    if (tape)
-        fprintf(stderr, "lss-light: ring %d LEDs, tape %d LEDs (%s),"
-                " brightness %d%%, limit %d mA\n",
-                ring, tape, tape_order, brightness, limit_ma);
-    else
-        fprintf(stderr, "lss-light: ring %d LEDs, no tape,"
-                " brightness %d%%, limit %d mA\n",
-                ring, brightness, limit_ma);
+    fprintf(stderr, "lss-light: ring %d LEDs, tape %d LEDs (%s),"
+            " brightness %d%%, limit %d mA\n",
+            ring, tape, tape_order, brightness, limit_ma);
 
     clock_gettime(CLOCK_MONOTONIC, &next);
 

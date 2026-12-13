@@ -17,8 +17,10 @@
 #   light_brightness=1-100        LED brightness in % (default: 100)
 #   light_limit=100-2400          LED current limit in mA, ring and tape
 #                                 together (default: 1000)
+#   light_ring_leds=0-300         LEDs on the ring on GPIO18, 0 for no
+#                                 ring (default: 40)
 #   light_tape_leds=0-300         LEDs on the tape on GPIO13, 0 for no
-#                                 tape (default: 0)
+#                                 tape (default: 56)
 #   light_tape_order=grb|rgb|brg|bgr|gbr|rbg
 #                                 colour order of the tape (default: grb)
 # Lines that cannot be read are ignored, and logged to /run/lss-player.log.
@@ -44,7 +46,8 @@ ORDER=number
 LIGHT=on
 LIGHT_BRIGHTNESS=100
 LIGHT_LIMIT=1000
-LIGHT_TAPE_LEDS=0
+LIGHT_RING_LEDS=40
+LIGHT_TAPE_LEDS=56
 LIGHT_TAPE_ORDER=grb
 
 NL='
@@ -124,6 +127,12 @@ read_config() {
                 else
                     log "config.txt: ignored: $line"
                 fi ;;
+            light_ring_leds=*)
+                if in_range "${line#*=}" 0 300; then
+                    LIGHT_RING_LEDS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
             light_tape_leds=*)
                 if in_range "${line#*=}" 0 300; then
                     LIGHT_TAPE_LEDS=${line#*=}
@@ -143,8 +152,8 @@ CONFIG_EOF
 
     log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER" \
         "light=$LIGHT light_brightness=$LIGHT_BRIGHTNESS" \
-        "light_limit=$LIGHT_LIMIT light_tape_leds=$LIGHT_TAPE_LEDS" \
-        "light_tape_order=$LIGHT_TAPE_ORDER"
+        "light_limit=$LIGHT_LIMIT light_ring_leds=$LIGHT_RING_LEDS" \
+        "light_tape_leds=$LIGHT_TAPE_LEDS light_tape_order=$LIGHT_TAPE_ORDER"
 }
 
 # Shuffle the lines of stdin. Seeded from /dev/urandom: the Pi has no
@@ -170,13 +179,18 @@ splash() {
     /usr/bin/psplash-write "$1" 2>/dev/null || true
 }
 
-# Light the LED ring, and the tape if there is one, in the colour of
-# the video (lss-light)
+# Light the LED ring and tape in the colour of the video (lss-light).
+# The video does not wait for it: if it fails, the videos play on.
 start_light() {
     [ "$LIGHT" = on ] && [ -x "$LIGHT_BIN" ] || return 0
 
+    if [ "$LIGHT_RING_LEDS" -eq 0 ] && [ "$LIGHT_TAPE_LEDS" -eq 0 ]; then
+        log "light: no LEDs (light_ring_leds=0, light_tape_leds=0)"
+        return 0
+    fi
+
     "$LIGHT_BIN" -b "$LIGHT_BRIGHTNESS" -l "$LIGHT_LIMIT" \
-        -t "$LIGHT_TAPE_LEDS" -o "$LIGHT_TAPE_ORDER" \
+        -n "$LIGHT_RING_LEDS" -t "$LIGHT_TAPE_LEDS" -o "$LIGHT_TAPE_ORDER" \
         </dev/null >/dev/null 2>>"$LOG" &
     LIGHT_PID=$!
 }
