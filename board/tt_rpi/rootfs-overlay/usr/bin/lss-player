@@ -15,16 +15,17 @@
 #   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
 #   rotate=0|90|180|270           --orientation, clockwise (default: 0)
 #   order=number|random           playing order (default: number)
-#   light_ring_color=video|off|#RRGGBB
+#   light_ring_color=video|rainbow|off|#RRGGBB
 #                                 LED ring (GPIO18): the video's colour,
-#                                 off, or a fixed colour (default: video)
+#                                 a turning rainbow, off, or a fixed
+#                                 colour (default: video)
 #   light_ring_brightness=1-100   LED ring brightness in % (default: 100)
 #   light_ring_balance=R,G,B      LED ring colour balance: red, green and
 #                                 blue in %, each 0-100, to match the
 #                                 tape (default: 100,100,100)
 #   light_ring_leds=0-300         LEDs on the ring, 0 for no ring
 #                                 (default: 40)
-#   light_tape_color=video|off|#RRGGBB
+#   light_tape_color=video|rainbow|off|#RRGGBB
 #                                 LED tape (GPIO13), as the ring
 #                                 (default: video)
 #   light_tape_brightness=1-100   LED tape brightness in % (default: 100)
@@ -109,10 +110,12 @@ in_range() {
     [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
 }
 
-# True if $1 is video, off or a colour code RRGGBB (in lower case)
+# True if $1 is video, rainbow, off or a colour code RRGGBB (in lower
+# case)
 is_colour() {
     case "$1" in
-        video | off | [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+        video | rainbow | off | \
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
             return 0 ;;
     esac
 

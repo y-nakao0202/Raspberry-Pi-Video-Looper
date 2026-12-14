@@ -32,6 +32,7 @@ order=number
 #
 # 光らせ方（light_ring_color / light_tape_color）
 #   video   : 動画にリンク（初期値）。画面全体の平均の色で光らせる
+#   rainbow : 動画に関係なく、虹色がくるくる回りながら色を変える（5秒で1周）
 #   off     : 消灯
 #   #RRGGBB : 指定した色で光らせる。例：
 #             #FFFFFF 白 / #FF0000 赤 / #00FF00 緑 / #0000FF 青

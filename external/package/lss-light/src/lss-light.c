@@ -1,7 +1,7 @@
 /*
  * lss-light: light a WS2812B LED ring and an LED tape. Each shows the
- * colour of the video, a fixed colour, or nothing, at its own
- * brightness and colour balance. Either can be left out.
+ * colour of the video, a fixed colour, a turning rainbow, or nothing, at
+ * its own brightness and colour balance. Either can be left out.
  *
  * For the colour of the video, take a small snapshot of the display
  * several times a second (with the video, as the GPU puts it on the
@@ -15,8 +15,8 @@
  *
  *   lss-light [options]
  *     -n leds     LEDs on the ring, 0 for none (default 40)
- *     -c colour   colour of the ring: video, off, or a colour code
- *                 RRGGBB (default video)
+ *     -c colour   colour of the ring: video, rainbow, off, or a colour
+ *                 code RRGGBB (default video)
  *     -b percent  brightness of the ring, 1-100 (default 100)
  *     -w r,g,b    colour balance of the ring: red, green and blue, each
  *                 in %, 0-100 (default 100,100,100)
@@ -31,6 +31,9 @@
  *
  * A colour code is taken as a colour on the screen: it goes through the
  * same gamma as the video, so that ff8000 is the orange of the video.
+ *
+ * The rainbow has all the colours once along the strip (round the ring),
+ * and turns once every RAINBOW_S seconds, whatever the video shows.
  *
  * The colour balance dims red, green and blue each in its own measure,
  * so that the ring and the tape, whose LEDs differ a little, can be made
@@ -66,6 +69,9 @@
 #define TAPE            1
 #define STRIPS          2
 
+/* The most LEDs a strip can have (-n, -t) */
+#define MAX_LEDS        1000
+
 /* The GPU scales the whole display down to this size. The width is a
  * multiple of 16, as the GPU wants for the row length. */
 #define SNAP_W          32
@@ -92,7 +98,13 @@
 /* A WS2812B draws about 20 mA per colour at full brightness */
 #define MA_PER_COLOUR   20.0f
 
-enum mode { VIDEO, FIXED, OFF };
+/* The rainbow turns once in this many seconds */
+#define RAINBOW_S       5.0
+
+/* Steps of the rainbow, round the colour wheel */
+#define WHEEL           1536
+
+enum mode { VIDEO, FIXED, RAINBOW, OFF };
 
 struct strip {
     const char *name;
@@ -107,6 +119,11 @@ struct strip {
 
 static volatile sig_atomic_t stopping;
 
+/* The rainbow: bright, full colours all the way round, red, yellow,
+ * green, cyan, blue, magenta. Gamma decoded, as the colours of the
+ * video: they look as on a screen. Linear light 0..1. */
+static float wheel[WHEEL][3];
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -120,13 +137,13 @@ static void usage(void)
             " [-t leds] [-C colour] [-B percent] [-W r,g,b] [-o order]"
             " [-l mA]\n"
             "  -n  LEDs on the ring, 0 for none (default 40)\n"
-            "  -c  colour of the ring: video, off or RRGGBB"
+            "  -c  colour of the ring: video, rainbow, off or RRGGBB"
             " (default video)\n"
             "  -b  brightness of the ring, 1-100 (default 100)\n"
             "  -w  colour balance of the ring: red,green,blue in %%, each"
             " 0-100 (default 100,100,100)\n"
             "  -t  LEDs on the tape, 0 for none (default 0)\n"
-            "  -C  colour of the tape: video, off or RRGGBB"
+            "  -C  colour of the tape: video, rainbow, off or RRGGBB"
             " (default video)\n"
             "  -B  brightness of the tape, 1-100 (default 100)\n"
             "  -W  colour balance of the tape, as -w\n"
@@ -174,7 +191,8 @@ static int number(const char *s, int min, int max)
     return (int)v;
 }
 
-/* video, off, or a colour code RRGGBB (a # in front is allowed) */
+/* video, rainbow, off, or a colour code RRGGBB (a # in front is
+ * allowed) */
 static void colour(struct strip *st, const char *s)
 {
     unsigned long code;
@@ -184,6 +202,11 @@ static void colour(struct strip *st, const char *s)
 
     if (!strcmp(s, "video")) {
         st->mode = VIDEO;
+        return;
+    }
+
+    if (!strcmp(s, "rainbow")) {
+        st->mode = RAINBOW;
         return;
     }
 
@@ -228,6 +251,27 @@ static void balance(struct strip *st, const char *s)
 
         st->balance[c] = (int)v;
         s = end + 1;
+    }
+}
+
+static void make_wheel(void)
+{
+    int w, c;
+
+    for (w = 0; w < WHEEL; w++) {
+        float x = w * 6.0f / WHEEL, f = x - (int)x, rgb[3];
+
+        switch ((int)x) {
+        case 0: rgb[0] = 1; rgb[1] = f; rgb[2] = 0; break;
+        case 1: rgb[0] = 1 - f; rgb[1] = 1; rgb[2] = 0; break;
+        case 2: rgb[0] = 0; rgb[1] = 1; rgb[2] = f; break;
+        case 3: rgb[0] = 0; rgb[1] = 1 - f; rgb[2] = 1; break;
+        case 4: rgb[0] = f; rgb[1] = 0; rgb[2] = 1; break;
+        default: rgb[0] = 1; rgb[1] = 0; rgb[2] = 1 - f; break;
+        }
+
+        for (c = 0; c < 3; c++)
+            wheel[w][c] = powf(rgb[c], GAMMA);
     }
 }
 
@@ -321,41 +365,57 @@ static int snapshot_colour(struct snapshot *s, float rgb[3])
     return 0;
 }
 
-/* Show each strip's colour at its brightness and colour balance, all
- * dimmed alike if the LEDs, ring and tape together, would draw more than
- * limit_ma. */
-static int show(ws2811_t *leds, const struct strip st[STRIPS], int limit_ma)
+/* Show each strip at its brightness and colour balance: in one colour,
+ * or in the rainbow, turned by phase (0..1). All dimmed alike if the
+ * LEDs, ring and tape together, would draw more than limit_ma. */
+static int show(ws2811_t *leds, const struct strip st[STRIPS], int limit_ma,
+                float phase)
 {
-    float v[STRIPS][3], ma = 0;
+    static float v[STRIPS][MAX_LEDS][3];
+    static const float one[3] = { 1, 1, 1 };
+    float ma = 0, scale = 1;
     int s, c, i;
 
     for (s = 0; s < STRIPS; s++) {
-        for (c = 0; c < 3; c++)
-            v[s][c] = st[s].shown[c] * 255.0f * st[s].brightness / 100.0f *
-                      st[s].balance[c] / 100.0f;
+        for (i = 0; i < st[s].count; i++) {
+            const float *col = one;
 
-        ma += (v[s][0] + v[s][1] + v[s][2]) / 255.0f * MA_PER_COLOUR *
-              st[s].count;
+            if (st[s].mode == RAINBOW) {
+                /* All the colours once along the strip, moving on */
+                float h = (float)i / st[s].count - phase;
+                int w = (int)((h - floorf(h)) * WHEEL);
+
+                col = wheel[w < WHEEL ? w : WHEEL - 1];
+            }
+
+            for (c = 0; c < 3; c++) {
+                v[s][i][c] = col[c] * st[s].shown[c] * 255.0f *
+                             st[s].brightness / 100.0f *
+                             st[s].balance[c] / 100.0f;
+                ma += v[s][i][c];
+            }
+        }
     }
 
+    ma = ma / 255.0f * MA_PER_COLOUR;
+    if (ma > limit_ma)
+        scale = limit_ma / ma;
+
     for (s = 0; s < STRIPS; s++) {
-        uint8_t out[3];
-        ws2811_led_t led;
+        for (i = 0; i < st[s].count; i++) {
+            uint8_t out[3];
 
-        for (c = 0; c < 3; c++) {
-            float f = ma > limit_ma ? v[s][c] * limit_ma / ma : v[s][c];
-            /* Round down: never above the limit */
-            int n = (int)f;
+            for (c = 0; c < 3; c++) {
+                /* Round down: never above the limit */
+                int n = (int)(v[s][i][c] * scale);
 
-            out[c] = n < 0 ? 0 : n > 255 ? 255 : n;
+                out[c] = n < 0 ? 0 : n > 255 ? 255 : n;
+            }
+
+            /* The library puts the colours in each strip's own order */
+            leds->channel[s].leds[i] = (ws2811_led_t)out[0] << 16 |
+                                       (ws2811_led_t)out[1] << 8 | out[2];
         }
-
-        /* The library puts the colours in each strip's own order */
-        led = (ws2811_led_t)out[0] << 16 | (ws2811_led_t)out[1] << 8 |
-              out[2];
-
-        for (i = 0; i < leds->channel[s].count; i++)
-            leds->channel[s].leds[i] = led;
     }
 
     return ws2811_render(leds) == WS2811_SUCCESS ? 0 : -1;
@@ -384,6 +444,7 @@ int main(int argc, char **argv)
 {
     static struct snapshot snap;
     static const float black[3] = { 0, 0, 0 };
+    static const float one[3] = { 1, 1, 1 };
     struct strip st[STRIPS] = {
         { "ring", 40, VIDEO, "video", { 0, 0, 0 }, 100, { 100, 100, 100 },
           { 0, 0, 0 } },
@@ -397,15 +458,15 @@ int main(int argc, char **argv)
     float video[3] = { 0, 0, 0 };
     const char *tape_order = "grb";
     int tape_type = WS2811_STRIP_GRB, limit_ma = 1000;
-    int need_video = 0, lit = 0, frame = 0, opt, s, c, i;
+    int need_video = 0, turning = 0, lit = 0, frame = 0, opt, s, c, i;
 
     while ((opt = getopt(argc, argv, "n:c:b:w:t:C:B:W:o:l:")) != -1) {
         switch (opt) {
-        case 'n': st[RING].count = number(optarg, 0, 1000); break;
+        case 'n': st[RING].count = number(optarg, 0, MAX_LEDS); break;
         case 'c': colour(&st[RING], optarg); break;
         case 'b': st[RING].brightness = number(optarg, 1, 100); break;
         case 'w': balance(&st[RING], optarg); break;
-        case 't': st[TAPE].count = number(optarg, 0, 1000); break;
+        case 't': st[TAPE].count = number(optarg, 0, MAX_LEDS); break;
         case 'C': colour(&st[TAPE], optarg); break;
         case 'B': st[TAPE].brightness = number(optarg, 1, 100); break;
         case 'W': balance(&st[TAPE], optarg); break;
@@ -431,6 +492,8 @@ int main(int argc, char **argv)
             continue;
         if (st[s].mode == VIDEO)
             need_video = 1;
+        if (st[s].mode == RAINBOW)
+            turning = 1;
         if (st[s].mode != OFF)
             lit = 1;
     }
@@ -492,6 +555,9 @@ int main(int argc, char **argv)
         bcm_host_init();
     }
 
+    if (turning)
+        make_wheel();
+
     clock_gettime(CLOCK_MONOTONIC, &next);
 
     while (!stopping) {
@@ -500,9 +566,12 @@ int main(int argc, char **argv)
         if (need_video && frame++ % SNAP_EVERY == 0)
             snapshot_colour(&snap, video);
 
+        /* For the rainbow, shown fades from black to full, as the
+         * other colours do */
         for (s = 0; s < STRIPS; s++) {
             const float *target = st[s].mode == VIDEO ? video :
-                                  st[s].mode == FIXED ? st[s].fixed : black;
+                                  st[s].mode == FIXED ? st[s].fixed :
+                                  st[s].mode == RAINBOW ? one : black;
 
             for (c = 0; c < 3; c++) {
                 float d = target[c] - st[s].shown[c];
@@ -513,12 +582,14 @@ int main(int argc, char **argv)
             }
         }
 
-        if (show(&leds, st, limit_ma) < 0) {
+        if (show(&leds, st, limit_ma,
+                 fmod((next.tv_sec % 100000 + next.tv_nsec / 1e9) /
+                      RAINBOW_S, 1.0)) < 0) {
             fprintf(stderr, "lss-light: could not update the LEDs\n");
             break;
         }
 
-        add_ns(&next, need_video || moving ? FRAME_NS : IDLE_NS);
+        add_ns(&next, need_video || turning || moving ? FRAME_NS : IDLE_NS);
 
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (before(&next, &now)) {
