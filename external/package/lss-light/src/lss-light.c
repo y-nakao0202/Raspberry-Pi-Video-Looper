@@ -1,7 +1,7 @@
 /*
  * lss-light: light a WS2812B LED ring and an LED tape. Each shows the
  * colour of the video, a fixed colour, or nothing, at its own
- * brightness. Either can be left out.
+ * brightness and colour balance. Either can be left out.
  *
  * For the colour of the video, take a small snapshot of the display
  * several times a second (with the video, as the GPU puts it on the
@@ -18,9 +18,12 @@
  *     -c colour   colour of the ring: video, off, or a colour code
  *                 RRGGBB (default video)
  *     -b percent  brightness of the ring, 1-100 (default 100)
+ *     -w r,g,b    colour balance of the ring: red, green and blue, each
+ *                 in %, 0-100 (default 100,100,100)
  *     -t leds     LEDs on the tape, 0 for none (default 0)
  *     -C colour   colour of the tape, as -c (default video)
  *     -B percent  brightness of the tape, 1-100 (default 100)
+ *     -W r,g,b    colour balance of the tape, as -w
  *     -o order    colour order of the tape: grb, rgb, brg, bgr, gbr or
  *                 rbg (default grb, as on the WS2812B)
  *     -l mA       current limit for all the LEDs together, ring and
@@ -28,6 +31,10 @@
  *
  * A colour code is taken as a colour on the screen: it goes through the
  * same gamma as the video, so that ff8000 is the orange of the video.
+ *
+ * The colour balance dims red, green and blue each in its own measure,
+ * so that the ring and the tape, whose LEDs differ a little, can be made
+ * to show the same white. It counts for every colour, video or fixed.
  *
  * The LEDs cannot tell whether they are there: one that is not there
  * just gets data that no one reads, and the limit still counts it.
@@ -94,6 +101,7 @@ struct strip {
     const char *colour;         /* as given, for the log */
     float fixed[3];             /* FIXED: linear 0..1 */
     int brightness;
+    int balance[3];             /* red, green, blue: % */
     float shown[3];             /* linear 0..1, before brightness */
 };
 
@@ -108,16 +116,20 @@ static void on_signal(int sig)
 static void usage(void)
 {
     fprintf(stderr,
-            "usage: lss-light [-n leds] [-c colour] [-b percent]"
-            " [-t leds] [-C colour] [-B percent] [-o order] [-l mA]\n"
+            "usage: lss-light [-n leds] [-c colour] [-b percent] [-w r,g,b]"
+            " [-t leds] [-C colour] [-B percent] [-W r,g,b] [-o order]"
+            " [-l mA]\n"
             "  -n  LEDs on the ring, 0 for none (default 40)\n"
             "  -c  colour of the ring: video, off or RRGGBB"
             " (default video)\n"
             "  -b  brightness of the ring, 1-100 (default 100)\n"
+            "  -w  colour balance of the ring: red,green,blue in %%, each"
+            " 0-100 (default 100,100,100)\n"
             "  -t  LEDs on the tape, 0 for none (default 0)\n"
             "  -C  colour of the tape: video, off or RRGGBB"
             " (default video)\n"
             "  -B  brightness of the tape, 1-100 (default 100)\n"
+            "  -W  colour balance of the tape, as -w\n"
             "  -o  colour order of the tape: grb, rgb, brg, bgr, gbr, rbg"
             " (default grb)\n"
             "  -l  current limit for all the LEDs, in mA (default 1000)\n");
@@ -196,6 +208,27 @@ static void colour(struct strip *st, const char *s)
     for (c = 0; c < 3; c++)
         st->fixed[c] = powf(((code >> (16 - 8 * c)) & 0xff) / 255.0f,
                             GAMMA);
+}
+
+/* r,g,b: three whole numbers 0-100 */
+static void balance(struct strip *st, const char *s)
+{
+    char *end;
+    long v;
+    int c;
+
+    for (c = 0; c < 3; c++) {
+        if (!isdigit((unsigned char)*s))
+            usage();
+
+        errno = 0;
+        v = strtol(s, &end, 10);
+        if (errno || v > 100 || *end != (c < 2 ? ',' : '\0'))
+            usage();
+
+        st->balance[c] = (int)v;
+        s = end + 1;
+    }
 }
 
 static void add_ns(struct timespec *t, long ns)
@@ -288,8 +321,9 @@ static int snapshot_colour(struct snapshot *s, float rgb[3])
     return 0;
 }
 
-/* Show each strip's colour at its brightness, all dimmed alike if the
- * LEDs, ring and tape together, would draw more than limit_ma. */
+/* Show each strip's colour at its brightness and colour balance, all
+ * dimmed alike if the LEDs, ring and tape together, would draw more than
+ * limit_ma. */
 static int show(ws2811_t *leds, const struct strip st[STRIPS], int limit_ma)
 {
     float v[STRIPS][3], ma = 0;
@@ -297,7 +331,8 @@ static int show(ws2811_t *leds, const struct strip st[STRIPS], int limit_ma)
 
     for (s = 0; s < STRIPS; s++) {
         for (c = 0; c < 3; c++)
-            v[s][c] = st[s].shown[c] * 255.0f * st[s].brightness / 100.0f;
+            v[s][c] = st[s].shown[c] * 255.0f * st[s].brightness / 100.0f *
+                      st[s].balance[c] / 100.0f;
 
         ma += (v[s][0] + v[s][1] + v[s][2]) / 255.0f * MA_PER_COLOUR *
               st[s].count;
@@ -337,6 +372,12 @@ static void describe(const struct strip *st, const char *order)
         fprintf(stderr, "%s: %d LEDs%s%s%s, %s, %d%%", st->name, st->count,
                 order ? " (" : "", order ? order : "", order ? ")" : "",
                 st->colour, st->brightness);
+
+    if (st->count && st->mode != OFF &&
+        (st->balance[0] != 100 || st->balance[1] != 100 ||
+         st->balance[2] != 100))
+        fprintf(stderr, ", balance %d,%d,%d", st->balance[0],
+                st->balance[1], st->balance[2]);
 }
 
 int main(int argc, char **argv)
@@ -344,8 +385,10 @@ int main(int argc, char **argv)
     static struct snapshot snap;
     static const float black[3] = { 0, 0, 0 };
     struct strip st[STRIPS] = {
-        { "ring", 40, VIDEO, "video", { 0, 0, 0 }, 100, { 0, 0, 0 } },
-        { "tape", 0, VIDEO, "video", { 0, 0, 0 }, 100, { 0, 0, 0 } },
+        { "ring", 40, VIDEO, "video", { 0, 0, 0 }, 100, { 100, 100, 100 },
+          { 0, 0, 0 } },
+        { "tape", 0, VIDEO, "video", { 0, 0, 0 }, 100, { 100, 100, 100 },
+          { 0, 0, 0 } },
     };
     ws2811_t leds;
     ws2811_return_t ret;
@@ -356,14 +399,16 @@ int main(int argc, char **argv)
     int tape_type = WS2811_STRIP_GRB, limit_ma = 1000;
     int need_video = 0, lit = 0, frame = 0, opt, s, c, i;
 
-    while ((opt = getopt(argc, argv, "n:c:b:t:C:B:o:l:")) != -1) {
+    while ((opt = getopt(argc, argv, "n:c:b:w:t:C:B:W:o:l:")) != -1) {
         switch (opt) {
         case 'n': st[RING].count = number(optarg, 0, 1000); break;
         case 'c': colour(&st[RING], optarg); break;
         case 'b': st[RING].brightness = number(optarg, 1, 100); break;
+        case 'w': balance(&st[RING], optarg); break;
         case 't': st[TAPE].count = number(optarg, 0, 1000); break;
         case 'C': colour(&st[TAPE], optarg); break;
         case 'B': st[TAPE].brightness = number(optarg, 1, 100); break;
+        case 'W': balance(&st[TAPE], optarg); break;
         case 'o':
             tape_type = strip_type(optarg);
             tape_order = optarg;

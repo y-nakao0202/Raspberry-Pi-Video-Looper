@@ -19,12 +19,16 @@
 #                                 LED ring (GPIO18): the video's colour,
 #                                 off, or a fixed colour (default: video)
 #   light_ring_brightness=1-100   LED ring brightness in % (default: 100)
+#   light_ring_balance=R,G,B      LED ring colour balance: red, green and
+#                                 blue in %, each 0-100, to match the
+#                                 tape (default: 100,100,100)
 #   light_ring_leds=0-300         LEDs on the ring, 0 for no ring
 #                                 (default: 40)
 #   light_tape_color=video|off|#RRGGBB
 #                                 LED tape (GPIO13), as the ring
 #                                 (default: video)
 #   light_tape_brightness=1-100   LED tape brightness in % (default: 100)
+#   light_tape_balance=R,G,B      LED tape colour balance, as the ring
 #   light_tape_leds=0-300         LEDs on the tape, 0 for no tape
 #                                 (default: 56)
 #   light_tape_order=grb|rgb|brg|bgr|gbr|rbg
@@ -53,9 +57,11 @@ ROTATE=0
 ORDER=number
 LIGHT_RING_COLOR=video
 LIGHT_RING_BRIGHTNESS=100
+LIGHT_RING_BALANCE=100,100,100
 LIGHT_RING_LEDS=40
 LIGHT_TAPE_COLOR=video
 LIGHT_TAPE_BRIGHTNESS=100
+LIGHT_TAPE_BALANCE=100,100,100
 LIGHT_TAPE_LEDS=56
 LIGHT_TAPE_ORDER=grb
 LIGHT_LIMIT=1000
@@ -113,6 +119,18 @@ is_colour() {
     return 1
 }
 
+# True if $1 is a colour balance R,G,B: three whole numbers from 0 to 100
+is_balance() {
+    case "$1" in
+        *,*,*) ;;
+        *) return 1 ;;
+    esac
+
+    rest=${1#*,}
+    in_range "${1%%,*}" 0 100 && in_range "${rest%%,*}" 0 100 &&
+        in_range "${rest#*,}" 0 100
+}
+
 read_config() {
     [ -f "$CONFIG" ] || return 0
 
@@ -152,6 +170,12 @@ read_config() {
                 else
                     log "config.txt: ignored: $line"
                 fi ;;
+            light_ring_balance=*)
+                if is_balance "${line#*=}"; then
+                    LIGHT_RING_BALANCE=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
             light_ring_leds=*)
                 if in_range "${line#*=}" 0 300; then
                     LIGHT_RING_LEDS=${line#*=}
@@ -167,6 +191,12 @@ read_config() {
             light_tape_brightness=*)
                 if in_range "${line#*=}" 1 100; then
                     LIGHT_TAPE_BRIGHTNESS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_balance=*)
+                if is_balance "${line#*=}"; then
+                    LIGHT_TAPE_BALANCE=${line#*=}
                 else
                     log "config.txt: ignored: $line"
                 fi ;;
@@ -196,9 +226,11 @@ CONFIG_EOF
     log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER" \
         "light_ring_color=$LIGHT_RING_COLOR" \
         "light_ring_brightness=$LIGHT_RING_BRIGHTNESS" \
+        "light_ring_balance=$LIGHT_RING_BALANCE" \
         "light_ring_leds=$LIGHT_RING_LEDS" \
         "light_tape_color=$LIGHT_TAPE_COLOR" \
         "light_tape_brightness=$LIGHT_TAPE_BRIGHTNESS" \
+        "light_tape_balance=$LIGHT_TAPE_BALANCE" \
         "light_tape_leds=$LIGHT_TAPE_LEDS" \
         "light_tape_order=$LIGHT_TAPE_ORDER light_limit=$LIGHT_LIMIT"
 }
@@ -239,9 +271,10 @@ start_light() {
 
     "$LIGHT_BIN" \
         -n "$LIGHT_RING_LEDS" -c "$LIGHT_RING_COLOR" \
-        -b "$LIGHT_RING_BRIGHTNESS" \
+        -b "$LIGHT_RING_BRIGHTNESS" -w "$LIGHT_RING_BALANCE" \
         -t "$LIGHT_TAPE_LEDS" -C "$LIGHT_TAPE_COLOR" \
-        -B "$LIGHT_TAPE_BRIGHTNESS" -o "$LIGHT_TAPE_ORDER" \
+        -B "$LIGHT_TAPE_BRIGHTNESS" -W "$LIGHT_TAPE_BALANCE" \
+        -o "$LIGHT_TAPE_ORDER" \
         -l "$LIGHT_LIMIT" \
         </dev/null >/dev/null 2>>"$LOG" &
     LIGHT_PID=$!
