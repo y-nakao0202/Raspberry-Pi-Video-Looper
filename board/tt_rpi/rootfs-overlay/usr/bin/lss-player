@@ -462,24 +462,28 @@ start_video() {
     kill -0 "$OMX_PID" 2>/dev/null && close_splash
 }
 
-# Starts video $1 under the one playing, and pauses it on its first
-# frame. Fails if it could not be paused within 2 x START_TIME seconds,
-# or before the video playing ended.
+# Starts video $1 under the one playing, paused on its first frame.
+# Fails if it is not ready within 2 x START_TIME seconds, or before the
+# video playing ended.
 get_ready() {
+    # --start-paused (our omxplayer patch): the first frame shows while
+    # it waits. Paused otherwise, omxplayer would stop 0.2 s before the
+    # first frame, and show nothing: black when the video playing ends.
+    opts=--start-paused
+
     # With letterbox, the next video would show beside the one playing:
     # hidden until its turn
-    alpha=
-    [ "$FIT" = letterbox ] && alpha="--alpha 0"
+    [ "$FIT" = letterbox ] && opts="$opts --alpha 0"
 
     # At a low priority, so as not to disturb the video playing
-    launch "$1" "$alpha" 10
+    launch "$1" "$opts" 10
     NEXT_PID=$LAUNCH_PID
     NEXT_NAME=$1
     NEXT_DEST=$LAUNCH_DEST
 
-    # omxplayer takes the call once it has opened the video, before it
-    # starts playing: it stays on its first frame. A call not taken
-    # within a second waits in line: calling again does no harm.
+    # omxplayer takes the call once it has opened the video: it is
+    # ready. Already paused, it stays so. A call not taken within a
+    # second waits in line: calling again does no harm.
     deadline=$(($(uptime_s) + START_TIME * 2))
     while kill -0 "$NEXT_PID" 2>/dev/null; do
         omx_call "$NEXT_DEST" Pause && return 0

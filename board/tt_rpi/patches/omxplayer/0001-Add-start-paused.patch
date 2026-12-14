@@ -1,0 +1,80 @@
+Add --start-paused: open the video, show its first frame and wait
+
+The clock starts OMX_PRE_ROLL (200 ms) before the first frame. Paused
+from the start, it stays there, and the first frame never shows until
+the video plays: an omxplayer started ahead and paused, under the one
+playing, showed nothing when that one ended.
+
+With --start-paused, omxplayer starts paused and the clock starts on
+the first frame, which shows. Play (over DBus) plays the video.
+---
+--- a/OMXClock.cpp
++++ b/OMXClock.cpp
+@@ -31,7 +31,9 @@
+ 
+ #include "OMXClock.h"
+ 
+-#define OMX_PRE_ROLL 200
++/* How long before the first frame the clock starts, in ms. 0 with
++ * --start-paused: the clock then stops on the first frame, which shows. */
++int g_omx_pre_roll = 200;
+ #define TP(speed) ((speed) < 0 || (speed) > 4*DVD_PLAYSPEED_NORMAL)
+ 
+ OMXClock::OMXClock()
+@@ -215,7 +217,7 @@
+   OMX_INIT_STRUCTURE(clock);
+ 
+   clock.eState      = OMX_TIME_ClockStateStopped;
+-  clock.nOffset     = ToOMXTime(-1000LL * OMX_PRE_ROLL);
++  clock.nOffset     = ToOMXTime(-1000LL * g_omx_pre_roll);
+ 
+   omx_err = m_omx_clock.SetConfig(OMX_IndexConfigTimeClockState, &clock);
+   if(omx_err != OMX_ErrorNone)
+@@ -287,7 +289,7 @@
+     OMX_INIT_STRUCTURE(clock);
+ 
+     clock.eState    = OMX_TIME_ClockStateWaitingForStartTime;
+-    clock.nOffset   = ToOMXTime(-1000LL * OMX_PRE_ROLL);
++    clock.nOffset   = ToOMXTime(-1000LL * g_omx_pre_roll);
+ 
+     OMXSetClockPorts(&clock, has_video, has_audio);
+ 
+--- a/omxplayer.cpp
++++ b/omxplayer.cpp
+@@ -93,6 +93,7 @@
+ bool              m_ghost_box           = true;
+ unsigned int      m_subtitle_lines      = 3;
+ bool              m_Pause               = false;
++extern int        g_omx_pre_roll;
+ OMXReader         m_omx_reader;
+ int               m_audio_index_use     = 0;
+ OMXClock          *m_av_clock           = NULL;
+@@ -569,6 +570,7 @@
+   const int http_user_agent_opt = 0x301;
+   const int lavfdopts_opt   = 0x400;
+   const int avdict_opt      = 0x401;
++  const int start_paused_opt = 0x214;
+ 
+   struct option longopts[] = {
+     { "info",         no_argument,        NULL,          'i' },
+@@ -625,6 +627,7 @@
+     { "dbus_name",    required_argument,  NULL,          dbus_name_opt },
+     { "loop",         no_argument,        NULL,          loop_opt },
+     { "layer",        required_argument,  NULL,          layer_opt },
++    { "start-paused", no_argument,        NULL,          start_paused_opt },
+     { "alpha",        required_argument,  NULL,          alpha_opt },
+     { "display",      required_argument,  NULL,          display_opt },
+     { "cookie",       required_argument,  NULL,          http_cookie_opt },
+@@ -884,6 +887,12 @@
+       case key_config_opt:
+         keymap = KeyConfig::parseConfigFile(optarg);
+         break;
++      case start_paused_opt:
++        // Open the video and show its first frame, then wait for Play
++        // (over DBus): the clock starts on the first frame, paused
++        m_Pause = true;
++        g_omx_pre_roll = 0;
++        break;
+       case layer_opt:
+         m_config_video.layer = atoi(optarg);
+         break;
