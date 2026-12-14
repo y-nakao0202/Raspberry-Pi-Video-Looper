@@ -18,6 +18,11 @@ define LSS_LIGHT_BUILD_CMDS
 		$(TARGET_LDFLAGS) \
 		`$(PKG_CONFIG_HOST_BINARY) --libs bcm_host libws2811` \
 		-lvchostif -lm
+	if $(TARGET_READELF) -d $(@D)/lss-light | grep -q libws2811; then \
+		echo "lss-light: libws2811 must be linked in, it is not" \
+			"in the image" >&2; \
+		exit 1; \
+	fi
 endef
 
 define LSS_LIGHT_INSTALL_TARGET_CMDS
