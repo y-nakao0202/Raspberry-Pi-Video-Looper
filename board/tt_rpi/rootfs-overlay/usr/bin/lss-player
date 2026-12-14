@@ -289,17 +289,18 @@ stop_light() {
     LIGHT_PID=
 }
 
-# Close the boot screen and blank the screen behind the video. The LEDs
-# start then too, so that they do not show the boot screen's colour.
+# Close the boot screen and blank the screen behind the video, once the
+# video is playing over it. The LEDs start first, so as not to lag
+# behind the video: what they see is the video.
 close_splash() {
     [ "$SPLASH" = 1 ] || return 0
 
     SPLASH=0
+    start_light
+
     splash "QUIT"
     sleep 0.2
     dd if=/dev/zero of=/dev/fb0 bs=64k >/dev/null 2>&1 || true
-
-    start_light
 }
 
 uptime_s() {
@@ -314,9 +315,10 @@ uptime_s() {
 BUS=/run/lss-bus
 DBUS_NAME=org.mpris.MediaPlayer2.omxplayer.lss
 
-# Starts the bus, then waits until it can be used. Fails if it cannot.
+# Starts the bus, in the background: it is up before omxplayer, which
+# takes longer to start, connects to it
 start_bus() {
-    [ -x /usr/bin/dbus-daemon ] || return 1
+    [ -x /usr/bin/dbus-daemon ] || return 0
 
     rm -f "$BUS"
     /usr/bin/dbus-daemon --session --nofork --nopidfile \
@@ -325,6 +327,11 @@ start_bus() {
 
     DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS
     export DBUS_SESSION_BUS_ADDRESS
+}
+
+# Waits until the bus can be used. Fails if it cannot.
+bus_ready() {
+    [ -n "$BUS_PID" ] || return 1
 
     i=0
     while [ ! -S "$BUS" ]; do
@@ -357,6 +364,22 @@ omx_call() {
         "$@" >/dev/null 2>&1
 }
 
+# Where the omxplayer named $1 is in its video, in microseconds, in
+# POSITION: 0 until it plays. Fails if it does not answer.
+omx_position() {
+    out=$(/usr/bin/dbus-send --session --print-reply=literal \
+        --reply-timeout=500 --dest="$1" /org/mpris/MediaPlayer2 \
+        org.freedesktop.DBus.Properties.Position 2>/dev/null) || return 1
+
+    # "int64 1234567"
+    set -- $out
+    POSITION=$2
+
+    case "$POSITION" in
+        '' | *[!0-9]*) POSITION=0 ;;
+    esac
+}
+
 # Starts omxplayer on video $1, under the one before it, with the extra
 # options in $2 (or empty), at nice value $3.
 # Sets LAUNCH_PID and LAUNCH_DEST, its DBus name.
@@ -381,18 +404,21 @@ launch() {
 start_video() {
     launch "$1" "$2" 0
     OMX_PID=$LAUNCH_PID
+    OMX_DEST=$LAUNCH_DEST
     OMX_NAME=$1
     OMX_STARTED=$(uptime_s)
     LAST=$1
 
     [ "$SPLASH" = 1 ] || return 0
 
-    # Keep the boot screen behind the video while omxplayer starts
-    i=0
-    while [ "$i" -lt $((START_TIME * 2)) ] &&
-        kill -0 "$OMX_PID" 2>/dev/null; do
-        sleep 0.5
-        i=$((i + 1))
+    # Keep the boot screen behind the video while omxplayer starts, until
+    # the video plays: omxplayer says so over DBus. Without an answer,
+    # wait START_TIME seconds, as long as omxplayer takes to start.
+    deadline=$(($(uptime_s) + START_TIME))
+    while kill -0 "$OMX_PID" 2>/dev/null; do
+        omx_position "$OMX_DEST" && [ "$POSITION" -gt 0 ] && break
+        [ "$(uptime_s)" -ge "$deadline" ] && break
+        sleep 0.25
     done
 
     kill -0 "$OMX_PID" 2>/dev/null && close_splash
@@ -447,7 +473,7 @@ prepare_next() {
     # A single video loops inside omxplayer
     [ "$(good_count)" -gt 1 ] || return 0
 
-    if [ -z "$BUS_PID" ] && ! start_bus; then
+    if ! bus_ready; then
         log "no DBus: no video got ready ahead"
         READY_AHEAD=0
         return 0
@@ -578,6 +604,7 @@ OMX_OPTS="$OMX_OPTS --no-keys --no-osd"
 
 # The video playing
 OMX_PID=
+OMX_DEST=
 OMX_NAME=
 OMX_STARTED=
 
@@ -602,6 +629,10 @@ ROUND=
 
 # The last video started, so that random order does not repeat it
 LAST=
+
+# Up by the time omxplayer connects: the first video says over it when it
+# plays, the next ones are got ready over it
+start_bus
 
 while :; do
     if [ -z "$OMX_PID" ]; then
