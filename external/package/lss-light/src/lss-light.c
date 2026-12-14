@@ -5,8 +5,9 @@
  *
  * For the colour of the video, take a small snapshot of the display
  * several times a second (with the video, as the GPU puts it on the
- * screen) and average its colour. All the LEDs of a strip show the same
- * colour, and fade to a new one.
+ * screen) and average the colour of each strip's part of it: a band
+ * across the screen, given in % of its height from the top. All the
+ * LEDs of a strip show the same colour, and fade to a new one.
  *
  * The LED data goes out through PWM and DMA (the rpi_ws281x library):
  * the ring on GPIO18 (PWM channel 0), the tape on GPIO13 (PWM channel 1).
@@ -18,11 +19,15 @@
  *     -c colour   colour of the ring: video, rainbow, off, or a colour
  *                 code RRGGBB (default video)
  *     -b percent  brightness of the ring, 1-100 (default 100)
+ *     -a from-to  part of the screen the ring takes the video's colour
+ *                 from: % of the height, from the top (default 0-100,
+ *                 the whole screen)
  *     -w r,g,b    colour balance of the ring: red, green and blue, each
  *                 in %, 0-100 (default 100,100,100)
  *     -t leds     LEDs on the tape, 0 for none (default 0)
  *     -C colour   colour of the tape, as -c (default video)
  *     -B percent  brightness of the tape, 1-100 (default 100)
+ *     -A from-to  part of the screen for the tape, as -a
  *     -W r,g,b    colour balance of the tape, as -w
  *     -o order    colour order of the tape: grb, rgb, brg, bgr, gbr or
  *                 rbg (default grb, as on the WS2812B)
@@ -114,6 +119,8 @@ struct strip {
     float fixed[3];             /* FIXED: linear 0..1 */
     int brightness;
     int balance[3];             /* red, green, blue: % */
+    int area[2];                /* VIDEO: band of the screen, % from top */
+    float video[3];             /* VIDEO: its colour, linear 0..1 */
     float shown[3];             /* linear 0..1, before brightness */
 };
 
@@ -134,18 +141,22 @@ static void usage(void)
 {
     fprintf(stderr,
             "usage: lss-light [-n leds] [-c colour] [-b percent] [-w r,g,b]"
-            " [-t leds] [-C colour] [-B percent] [-W r,g,b] [-o order]"
-            " [-l mA]\n"
+            " [-a from-to]\n"
+            "       [-t leds] [-C colour] [-B percent] [-W r,g,b]"
+            " [-A from-to] [-o order] [-l mA]\n"
             "  -n  LEDs on the ring, 0 for none (default 40)\n"
             "  -c  colour of the ring: video, rainbow, off or RRGGBB"
             " (default video)\n"
             "  -b  brightness of the ring, 1-100 (default 100)\n"
+            "  -a  part of the screen for the ring's video colour:"
+            " from-to, %% of the height from the top (default 0-100)\n"
             "  -w  colour balance of the ring: red,green,blue in %%, each"
             " 0-100 (default 100,100,100)\n"
             "  -t  LEDs on the tape, 0 for none (default 0)\n"
             "  -C  colour of the tape: video, rainbow, off or RRGGBB"
             " (default video)\n"
             "  -B  brightness of the tape, 1-100 (default 100)\n"
+            "  -A  part of the screen for the tape, as -a\n"
             "  -W  colour balance of the tape, as -w\n"
             "  -o  colour order of the tape: grb, rgb, brg, bgr, gbr, rbg"
             " (default grb)\n"
@@ -231,6 +242,28 @@ static void colour(struct strip *st, const char *s)
     for (c = 0; c < 3; c++)
         st->fixed[c] = powf(((code >> (16 - 8 * c)) & 0xff) / 255.0f,
                             GAMMA);
+}
+
+/* from-to: whole numbers, 0 <= from < to <= 100 */
+static void area(struct strip *st, const char *s)
+{
+    char *end;
+    long from, to;
+
+    if (!isdigit((unsigned char)*s))
+        usage();
+
+    errno = 0;
+    from = strtol(s, &end, 10);
+    if (errno || *end != '-' || !isdigit((unsigned char)end[1]))
+        usage();
+
+    to = strtol(end + 1, &end, 10);
+    if (errno || *end || from >= to || to > 100)
+        usage();
+
+    st->area[0] = (int)from;
+    st->area[1] = (int)to;
 }
 
 /* r,g,b: three whole numbers 0-100 */
@@ -333,13 +366,9 @@ static int snapshot_open(struct snapshot *s)
     return 0;
 }
 
-/* Average colour of the display, in linear light 0..1. Returns -1, and
- * leaves rgb alone, if no snapshot could be taken. */
-static int snapshot_colour(struct snapshot *s, float rgb[3])
+/* Takes a snapshot of the display. Fails if none could be taken. */
+static int snapshot_take(struct snapshot *s)
 {
-    float sum[3] = { 0, 0, 0 };
-    int x, y, c;
-
     if (!s->display && snapshot_open(s) < 0)
         return -1;
 
@@ -351,7 +380,24 @@ static int snapshot_colour(struct snapshot *s, float rgb[3])
         return -1;
     }
 
-    for (y = 0; y < SNAP_H; y++) {
+    return 0;
+}
+
+/* Average colour of the band of the snapshot from area[0] to area[1] %
+ * of its height, from the top, in linear light 0..1 */
+static void snapshot_area(const struct snapshot *s, const int area[2],
+                          float rgb[3])
+{
+    float sum[3] = { 0, 0, 0 };
+    int top = area[0] * SNAP_H / 100;
+    int bottom = (area[1] * SNAP_H + 99) / 100;
+    int x, y, c;
+
+    /* At least a row */
+    if (bottom <= top)
+        bottom = top + 1;
+
+    for (y = top; y < bottom; y++) {
         const uint8_t *p = s->pixels + y * SNAP_PITCH;
 
         for (x = 0; x < SNAP_W; x++, p += 3)
@@ -360,9 +406,7 @@ static int snapshot_colour(struct snapshot *s, float rgb[3])
     }
 
     for (c = 0; c < 3; c++)
-        rgb[c] = sum[c] / (SNAP_W * SNAP_H);
-
-    return 0;
+        rgb[c] = sum[c] / (SNAP_W * (bottom - top));
 }
 
 /* Show each strip at its brightness and colour balance: in one colour,
@@ -433,6 +477,9 @@ static void describe(const struct strip *st, const char *order)
                 order ? " (" : "", order ? order : "", order ? ")" : "",
                 st->colour, st->brightness);
 
+    if (st->count && st->mode == VIDEO)
+        fprintf(stderr, ", screen %d-%d%%", st->area[0], st->area[1]);
+
     if (st->count && st->mode != OFF &&
         (st->balance[0] != 100 || st->balance[1] != 100 ||
          st->balance[2] != 100))
@@ -447,29 +494,30 @@ int main(int argc, char **argv)
     static const float one[3] = { 1, 1, 1 };
     struct strip st[STRIPS] = {
         { "ring", 40, VIDEO, "video", { 0, 0, 0 }, 100, { 100, 100, 100 },
-          { 0, 0, 0 } },
+          { 0, 100 }, { 0, 0, 0 }, { 0, 0, 0 } },
         { "tape", 0, VIDEO, "video", { 0, 0, 0 }, 100, { 100, 100, 100 },
-          { 0, 0, 0 } },
+          { 0, 100 }, { 0, 0, 0 }, { 0, 0, 0 } },
     };
     ws2811_t leds;
     ws2811_return_t ret;
     struct sigaction sa;
     struct timespec next, now;
-    float video[3] = { 0, 0, 0 };
     const char *tape_order = "grb";
     int tape_type = WS2811_STRIP_GRB, limit_ma = 1000;
     int need_video = 0, turning = 0, lit = 0, frame = 0, opt, s, c, i;
 
-    while ((opt = getopt(argc, argv, "n:c:b:w:t:C:B:W:o:l:")) != -1) {
+    while ((opt = getopt(argc, argv, "n:c:b:w:a:t:C:B:W:A:o:l:")) != -1) {
         switch (opt) {
         case 'n': st[RING].count = number(optarg, 0, MAX_LEDS); break;
         case 'c': colour(&st[RING], optarg); break;
         case 'b': st[RING].brightness = number(optarg, 1, 100); break;
         case 'w': balance(&st[RING], optarg); break;
+        case 'a': area(&st[RING], optarg); break;
         case 't': st[TAPE].count = number(optarg, 0, MAX_LEDS); break;
         case 'C': colour(&st[TAPE], optarg); break;
         case 'B': st[TAPE].brightness = number(optarg, 1, 100); break;
         case 'W': balance(&st[TAPE], optarg); break;
+        case 'A': area(&st[TAPE], optarg); break;
         case 'o':
             tape_type = strip_type(optarg);
             tape_order = optarg;
@@ -563,13 +611,17 @@ int main(int argc, char **argv)
     while (!stopping) {
         int moving = 0;
 
-        if (need_video && frame++ % SNAP_EVERY == 0)
-            snapshot_colour(&snap, video);
+        /* Without a snapshot, the colours stay as they were */
+        if (need_video && frame++ % SNAP_EVERY == 0 &&
+            snapshot_take(&snap) == 0)
+            for (s = 0; s < STRIPS; s++)
+                if (st[s].count && st[s].mode == VIDEO)
+                    snapshot_area(&snap, st[s].area, st[s].video);
 
         /* For the rainbow, shown fades from black to full, as the
          * other colours do */
         for (s = 0; s < STRIPS; s++) {
-            const float *target = st[s].mode == VIDEO ? video :
+            const float *target = st[s].mode == VIDEO ? st[s].video :
                                   st[s].mode == FIXED ? st[s].fixed :
                                   st[s].mode == RAINBOW ? one : black;
 
