@@ -8,6 +8,8 @@
 #
 # A video that omxplayer cannot start is skipped, and left out until the
 # next boot. When only one video can be played, it loops without a gap.
+# Otherwise the next video is started while one plays, and waits paused
+# on its first frame under it, so that it follows with no black screen.
 #
 # /video/config.txt, if present, sets how the videos play:
 #   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
@@ -272,51 +274,250 @@ uptime_s() {
     echo "${up%%.*}"
 }
 
+# Each omxplayer goes under the one before it. The next video waits
+# there, paused on its first frame, and shows as soon as the one playing
+# ends, with no black in between. omxplayer takes its orders (pause,
+# play) over a DBus bus of our own.
+BUS=/run/lss-bus
+DBUS_NAME=org.mpris.MediaPlayer2.omxplayer.lss
+
+# Starts the bus, then waits until it can be used. Fails if it cannot.
+start_bus() {
+    [ -x /usr/bin/dbus-daemon ] || return 1
+
+    rm -f "$BUS"
+    /usr/bin/dbus-daemon --session --nofork --nopidfile \
+        --address="unix:path=$BUS" </dev/null >/dev/null 2>>"$LOG" &
+    BUS_PID=$!
+
+    DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS
+    export DBUS_SESSION_BUS_ADDRESS
+
+    i=0
+    while [ ! -S "$BUS" ]; do
+        if [ "$i" -ge 20 ] || ! kill -0 "$BUS_PID" 2>/dev/null; then
+            stop_bus
+            return 1
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+stop_bus() {
+    [ -n "$BUS_PID" ] || return 0
+
+    kill "$BUS_PID" 2>/dev/null
+    wait "$BUS_PID" 2>/dev/null
+    BUS_PID=
+}
+
+# Calls method $2 of the omxplayer named $1, with the arguments after
+# it. Fails if omxplayer does not answer within a second.
+omx_call() {
+    dest=$1 method=$2
+    shift 2
+
+    /usr/bin/dbus-send --session --print-reply \
+        --reply-timeout=1000 --dest="$dest" \
+        /org/mpris/MediaPlayer2 "org.mpris.MediaPlayer2.Player.$method" \
+        "$@" >/dev/null 2>&1
+}
+
+# Starts omxplayer on video $1, under the one before it, with the extra
+# options in $2 (or empty), at nice value $3.
+# Sets LAUNCH_PID and LAUNCH_DEST, its DBus name.
+launch() {
+    # Two omxplayers at most at a time: two names, in turn
+    SLOT=$((1 - SLOT))
+    LAYER=$((LAYER - 1))
+    LAUNCH_DEST=$DBUS_NAME$SLOT
+
+    # No -b: omxplayer -b paints the screen black as soon as it starts,
+    # before the first frame. Without it, what is behind the video (the
+    # boot screen, the next video, or black) shows until the first frame
+    # covers it.
+    nice -n "$3" /usr/bin/omxplayer $2 $OMX_OPTS --layer "$LAYER" \
+        --dbus_name "$LAUNCH_DEST" --win "$WIN" "$VIDEO_DIR/$1" \
+        </dev/null >/dev/null 2>&1 &
+    LAUNCH_PID=$!
+}
+
+# Starts video $1 straight away, with the extra omxplayer options in $2
+# (--loop) or empty. What is behind it shows until its first frame.
+start_video() {
+    launch "$1" "$2" 0
+    OMX_PID=$LAUNCH_PID
+    OMX_NAME=$1
+    OMX_STARTED=$(uptime_s)
+    LAST=$1
+
+    [ "$SPLASH" = 1 ] || return 0
+
+    # Keep the boot screen behind the video while omxplayer starts
+    i=0
+    while [ "$i" -lt $((START_TIME * 2)) ] &&
+        kill -0 "$OMX_PID" 2>/dev/null; do
+        sleep 0.5
+        i=$((i + 1))
+    done
+
+    kill -0 "$OMX_PID" 2>/dev/null && close_splash
+}
+
+# Starts video $1 under the one playing, and pauses it on its first
+# frame. Fails if it could not be paused within 2 x START_TIME seconds,
+# or before the video playing ended.
+get_ready() {
+    # With letterbox, the next video would show beside the one playing:
+    # hidden until its turn
+    alpha=
+    [ "$FIT" = letterbox ] && alpha="--alpha 0"
+
+    # At a low priority, so as not to disturb the video playing
+    launch "$1" "$alpha" 10
+    NEXT_PID=$LAUNCH_PID
+    NEXT_NAME=$1
+    NEXT_DEST=$LAUNCH_DEST
+
+    # omxplayer takes the call once it has opened the video, before it
+    # starts playing: it stays on its first frame. A call not taken
+    # within a second waits in line: calling again does no harm.
+    deadline=$(($(uptime_s) + START_TIME * 2))
+    while kill -0 "$NEXT_PID" 2>/dev/null; do
+        omx_call "$NEXT_DEST" Pause && return 0
+
+        # Start the next video straight away instead
+        kill -0 "$OMX_PID" 2>/dev/null || break
+
+        [ "$(uptime_s)" -ge "$deadline" ] && break
+        sleep 0.2
+    done
+
+    drop_next
+    return 1
+}
+
+drop_next() {
+    [ -n "$NEXT_PID" ] || return 0
+
+    kill "$NEXT_PID" 2>/dev/null
+    wait "$NEXT_PID" 2>/dev/null
+    NEXT_PID=
+}
+
+# Gets the next video ready while one plays
+prepare_next() {
+    [ "$READY_AHEAD" = 1 ] || return 0
+    [ -z "$NEXT_PID" ] && [ -z "$PENDING" ] || return 0
+
+    # A single video loops inside omxplayer
+    [ "$(good_count)" -gt 1 ] || return 0
+
+    if [ -z "$BUS_PID" ] && ! start_bus; then
+        log "no DBus: no video got ready ahead"
+        READY_AHEAD=0
+        return 0
+    fi
+
+    next_name || return 0
+
+    if get_ready "$NAME"; then
+        READY_FAILS=0
+        return 0
+    fi
+
+    # Start it once the one playing ends, as without getting it ready:
+    # if the video itself is what fails, it is left out then
+    log "could not get ready ahead: $NAME"
+    PENDING=$NAME
+
+    READY_FAILS=$((READY_FAILS + 1))
+    if [ "$READY_FAILS" -ge 3 ]; then
+        log "getting the next video ready does not work here: off"
+        READY_AHEAD=0
+    fi
+}
+
+# Plays the next video, paused under the one that ended
+switch_next() {
+    if [ "$FIT" = letterbox ]; then
+        omx_call "$NEXT_DEST" SetAlpha objpath:/not/used int64:255 ||
+            return 1
+    fi
+
+    omx_call "$NEXT_DEST" Play || return 1
+
+    OMX_PID=$NEXT_PID
+    OMX_NAME=$NEXT_NAME
+    OMX_STARTED=$(uptime_s)
+    LAST=$NEXT_NAME
+    NEXT_PID=
+
+    # The video playing comes first: back to the normal priority. Each
+    # thread has its own.
+    renice 0 -p $(ls "/proc/$OMX_PID/task" 2>/dev/null) \
+        >/dev/null 2>&1
+
+    return 0
+}
+
 stop() {
     if [ -n "$OMX_PID" ]; then
         kill "$OMX_PID" 2>/dev/null
         wait "$OMX_PID" 2>/dev/null
     fi
 
+    drop_next
     stop_light
+    stop_bus
     exit 0
 }
 
-# Play one video. Returns 0 if it played, 1 if it could not be started.
-# $1: file name, $2: extra omxplayer option (--loop) or empty
-play() {
-    started=$(uptime_s)
+# The videos that can be played, in order, in $PLAYLIST
+good_list() {
+    list_videos | while IFS= read -r name; do
+        is_bad "$name" || echo "$name"
+    done > "$PLAYLIST"
+}
 
-    # No -b: omxplayer -b paints the screen black as soon as it starts,
-    # before the first frame. Without it, what is behind the video (the
-    # boot screen, or black) stays until the first frame covers it.
-    /usr/bin/omxplayer $2 $OMX_OPTS --win "$WIN" "$VIDEO_DIR/$1" \
-        </dev/null >/dev/null 2>&1 &
-    OMX_PID=$!
+good_count() {
+    good_list
+    wc -l < "$PLAYLIST"
+}
 
-    if [ "$SPLASH" = 1 ]; then
-        # Keep the boot screen behind the video while omxplayer starts
-        i=0
-        while [ "$i" -lt $((START_TIME * 2)) ] &&
-            kill -0 "$OMX_PID" 2>/dev/null; do
-            sleep 0.5
-            i=$((i + 1))
-        done
+# The next video to play, in NAME: from the round under way, or from a
+# new round of the videos that can be played. Fails if there is none.
+next_name() {
+    while :; do
+        if [ -z "$ROUND" ]; then
+            good_list
 
-        kill -0 "$OMX_PID" 2>/dev/null && close_splash
-    fi
+            if [ "$ORDER" = random ]; then
+                shuffle < "$PLAYLIST" > "$PLAYLIST.new"
 
-    wait "$OMX_PID"
-    status=$?
-    OMX_PID=
+                # Do not start the new round with the video just played
+                if [ "$(head -n 1 "$PLAYLIST.new")" = "$LAST" ]; then
+                    {
+                        tail -n +2 "$PLAYLIST.new"
+                        head -n 1 "$PLAYLIST.new"
+                    } > "$PLAYLIST"
+                else
+                    mv "$PLAYLIST.new" "$PLAYLIST"
+                fi
+            fi
 
-    # 0: played to the end
-    [ "$status" -eq 0 ] && return 0
+            ROUND=$(cat "$PLAYLIST")
+            [ -n "$ROUND" ] || return 1
+            ROUND=$ROUND$NL
+        fi
 
-    # Failed after playing for a while: play it again next time
-    [ $(($(uptime_s) - started)) -ge "$START_TIME" ] && return 0
+        NAME=${ROUND%%"$NL"*}
+        ROUND=${ROUND#*"$NL"}
 
-    return 1
+        # Left out since the round started
+        is_bad "$NAME" || return 0
+    done
 }
 
 if [ "$1" = "--list" ]; then
@@ -335,54 +536,82 @@ OMX_OPTS="--aspect-mode $FIT"
 # The display has no speakers: do not decode the audio at all
 OMX_OPTS="$OMX_OPTS --aidx=-1"
 
+# No keyboard, no on-screen text: omxplayer starts faster without them
+OMX_OPTS="$OMX_OPTS --no-keys --no-osd"
+
 # rotate=0 passes nothing, so that a video's own rotation (from a
 # phone, for example) still applies
 [ "$ROTATE" != 0 ] && OMX_OPTS="$OMX_OPTS --orientation $ROTATE"
 
-# The last video played, so that random order does not repeat it
+# The video playing
+OMX_PID=
+OMX_NAME=
+OMX_STARTED=
+
+# The next video, paused under it
+NEXT_PID=
+NEXT_NAME=
+NEXT_DEST=
+
+# A video that could not be got ready, to start when the one playing ends
+PENDING=
+
+# 0 once getting the next video ready has failed 3 times in a row
+READY_AHEAD=1
+READY_FAILS=0
+
+BUS_PID=
+SLOT=0
+LAYER=100000000
+
+# Videos left in this round, one per line
+ROUND=
+
+# The last video started, so that random order does not repeat it
 LAST=
 
 while :; do
-    list_videos | while IFS= read -r name; do
-        is_bad "$name" || echo "$name"
-    done > "$PLAYLIST"
+    if [ -z "$OMX_PID" ]; then
+        if [ -n "$PENDING" ]; then
+            NAME=$PENDING
+            PENDING=
+        elif ! next_name; then
+            stop_light
+            stop_bus
+            splash "MSG VIDEO FAILED"
+            exit 1
+        fi
 
-    count=$(wc -l < "$PLAYLIST")
+        # A single video loops inside omxplayer, without a gap
+        loop=
+        [ "$(good_count)" -eq 1 ] && loop=--loop
 
-    if [ "$count" -eq 0 ]; then
-        stop_light
-        splash "MSG VIDEO FAILED"
-        exit 1
+        start_video "$NAME" "$loop"
     fi
 
-    # A single video loops inside omxplayer, without a gap
-    loop=
-    [ "$count" -eq 1 ] && loop=--loop
+    [ "$SPLASH" = 0 ] && prepare_next
 
-    if [ "$ORDER" = random ] && [ "$count" -gt 1 ]; then
-        shuffle < "$PLAYLIST" > "$PLAYLIST.new"
+    wait "$OMX_PID"
+    status=$?
+    OMX_PID=
 
-        # Do not start the new round with the video just played
-        if [ "$(head -n 1 "$PLAYLIST.new")" = "$LAST" ]; then
-            {
-                tail -n +2 "$PLAYLIST.new"
-                head -n 1 "$PLAYLIST.new"
-            } > "$PLAYLIST"
-        else
-            mv "$PLAYLIST.new" "$PLAYLIST"
-        fi
+    # 0: played to the end. Failed after playing for a while: play it
+    # again next time.
+    if [ "$status" -eq 0 ] ||
+        [ $(($(uptime_s) - OMX_STARTED)) -ge "$START_TIME" ]; then
+        # A video shorter than START_TIME ended with the boot screen
+        # still up
+        close_splash
+    else
+        log "skipped, could not be started: $OMX_NAME"
+        BAD_LIST=$BAD_LIST$OMX_NAME$NL
     fi
 
-    while IFS= read -r name; do
-        if play "$name" "$loop"; then
-            LAST=$name
+    [ -n "$NEXT_PID" ] || continue
 
-            # A video shorter than START_TIME ended with the boot
-            # screen still up
-            close_splash
-        else
-            log "skipped, could not be started: $name"
-            BAD_LIST=$BAD_LIST$name$NL
-        fi
-    done < "$PLAYLIST"
+    if ! switch_next; then
+        log "could not play the video got ready: $NEXT_NAME"
+        drop_next
+        PENDING=$NEXT_NAME
+    fi
 done
