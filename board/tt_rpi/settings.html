@@ -89,23 +89,15 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 14px 24px;
+  padding: 8px 24px;
   border-bottom: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(4, 6, 10, 0.9), rgba(4, 6, 10, 0.55));
   backdrop-filter: blur(14px);
 }
-.brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
-.brand canvas { width: 38px; height: 38px; }
-.brand-title {
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  font-size: 15px;
-  background: linear-gradient(90deg, #fff, #b9c4ff 40%, var(--ring) 70%, var(--tape));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.brand-sub { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; }
+.brand { display: flex; align-items: center; gap: 16px; margin-right: auto; }
+/* The LSS logo (lss-logo.png), as it is: white and cyan, on the dark */
+.brand-logo { display: block; height: 52px; width: auto; user-select: none; -webkit-user-drag: none; }
+.brand-sub { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; padding-left: 16px; border-left: 1px solid var(--line-hi); line-height: 22px; }
 .file-state {
   display: flex;
   align-items: center;
@@ -272,7 +264,7 @@ button { cursor: pointer; }
   grid-template-columns: minmax(300px, 340px) minmax(0, 1fr) minmax(340px, 390px);
   gap: 22px;
   padding: 22px 24px 18px;
-  min-height: calc(100vh - 67px);
+  min-height: calc(100vh - 69px);
 }
 .panel {
   border: 1px solid var(--line);
@@ -675,11 +667,8 @@ input[type=color]::-moz-color-swatch { border: 0; border-radius: 14px; }
 
 <header class="topbar">
   <div class="brand">
-    <canvas id="logo" width="76" height="76" aria-hidden="true"></canvas>
-    <div>
-      <div class="brand-title">LIVE STAND SYSTEM</div>
-      <div class="brand-sub">再生と LED の設定</div>
-    </div>
+    <img class="brand-logo" alt="LIVE STAND SYSTEM" width="255" height="126" draggable="false" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAP8AAAB+CAYAAADr5Me3AAAACXBIWXMAAAsTAAALEwEAmpwYAAAGWWlUWHRYTUw6Y29tLmFkb2JlLnhtcAAAAAAAPD94cGFja2V0IGJlZ2luPSLvu78iIGlkPSJXNU0wTXBDZWhpSHpyZVN6TlRjemtjOWQiPz4gPHg6eG1wbWV0YSB4bWxuczp4PSJhZG9iZTpuczptZXRhLyIgeDp4bXB0az0iQWRvYmUgWE1QIENvcmUgNy4yLWMwMDAgNzkuMWI2NWE3OSwgMjAyMi8wNi8xMy0xNzo0NjoxNCAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RFdnQ9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZUV2ZW50IyIgeG1sbnM6cGhvdG9zaG9wPSJodHRwOi8vbnMuYWRvYmUuY29tL3Bob3Rvc2hvcC8xLjAvIiB4bWxuczpkYz0iaHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIDIzLjUgKFdpbmRvd3MpIiB4bXA6Q3JlYXRlRGF0ZT0iMjAyNi0xMi0xNVQxODowMDowMyswOTowMCIgeG1wOk1ldGFkYXRhRGF0ZT0iMjAyNi0xMi0xNVQxODowMDowMyswOTowMCIgeG1wOk1vZGlmeURhdGU9IjIwMjYtMTItMTVUMTg6MDA6MDMrMDk6MDAiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6MWNkNzBiZTgtMjU4ZC02MTQ5LTkzZmUtMDJiMjc0ZjM1Y2ZjIiB4bXBNTTpEb2N1bWVudElEPSJhZG9iZTpkb2NpZDpwaG90b3Nob3A6MDFkMDZjNjYtZjQzNS1mNTQ0LWFlNDAtYTk4NWVkNzQ5ZjRhIiB4bXBNTTpPcmlnaW5hbERvY3VtZW50SUQ9InhtcC5kaWQ6MDJhYmRiNzMtMjhmNC0wODQwLTk0Y2ItZmU5ZWEzMjRlMzBmIiBwaG90b3Nob3A6Q29sb3JNb2RlPSIzIiBkYzpmb3JtYXQ9ImltYWdlL3BuZyI+IDx4bXBNTTpIaXN0b3J5PiA8cmRmOlNlcT4gPHJkZjpsaSBzdEV2dDphY3Rpb249ImNyZWF0ZWQiIHN0RXZ0Omluc3RhbmNlSUQ9InhtcC5paWQ6MDJhYmRiNzMtMjhmNC0wODQwLTk0Y2ItZmU5ZWEzMjRlMzBmIiBzdEV2dDp3aGVuPSIyMDI2LTEyLTE1VDE4OjAwOjAzKzA5OjAwIiBzdEV2dDpzb2Z0d2FyZUFnZW50PSJBZG9iZSBQaG90b3Nob3AgMjMuNSAoV2luZG93cykiLz4gPHJkZjpsaSBzdEV2dDphY3Rpb249InNhdmVkIiBzdEV2dDppbnN0YW5jZUlEPSJ4bXAuaWlkOjFjZDcwYmU4LTI1OGQtNjE0OS05M2ZlLTAyYjI3NGYzNWNmYyIgc3RFdnQ6d2hlbj0iMjAyNi0xMi0xNVQxODowMDowMyswOTowMCIgc3RFdnQ6c29mdHdhcmVBZ2VudD0iQWRvYmUgUGhvdG9zaG9wIDIzLjUgKFdpbmRvd3MpIiBzdEV2dDpjaGFuZ2VkPSIvIi8+IDwvcmRmOlNlcT4gPC94bXBNTTpIaXN0b3J5PiA8cGhvdG9zaG9wOkRvY3VtZW50QW5jZXN0b3JzPiA8cmRmOkJhZz4gPHJkZjpsaT54bXAuZGlkOjQ3NjhkMjVmLTVjOTctODY0Ni05Y2ZlLWIzZTM3ZjMxOTMzNzwvcmRmOmxpPiA8L3JkZjpCYWc+IDwvcGhvdG9zaG9wOkRvY3VtZW50QW5jZXN0b3JzPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/Ptm7kYkAAA7OSURBVHic7Z3fjyVFFcc/vdmsbtzojtloMLrq3VXMokQYEiHxB+qF+IIJxEExKkFxFlCUBWT2T5gRBBT5MQtKEI3KGngg8YGZRBIeMJERWZGoMKOuRjQhO6shwWwI5UNVz/Stru6uvnO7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">
+    <div class="brand-sub">再生と LED の設定</div>
   </div>
   <button class="warn-chip" id="warnChip" type="button"></button>
   <div class="file-state" id="fileState" title=""><span class="dot"></span><span id="fileName">Config.txt を開いてください</span></div>
@@ -1758,22 +1747,6 @@ function drawTape() {
   bloom(c);
 }
 
-function drawLogo(t) {
-  const c = $('#logo'), ctx = c.getContext('2d'), W = c.width;
-  ctx.clearRect(0, 0, W, W);
-  for (let i = 0; i < 12; i++) {
-    const a = -Math.PI / 2 + i * Math.PI / 6;
-    const h = (i * 30 + t * 60) % 360;
-    ctx.fillStyle = `hsl(${h} 100% 62%)`;
-    ctx.shadowColor = `hsl(${h} 100% 60%)`;
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.arc(W / 2 + W * 0.36 * Math.cos(a), W / 2 + W * 0.36 * Math.sin(a), W * 0.05, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.shadowBlur = 0;
-}
-
 function drawPower() {
   const pct = Math.min(1, maRaw / S.limit);
   $('#gaugeFill').style.width = (pct * 100).toFixed(1) + '%';
@@ -1814,7 +1787,6 @@ function loop(now) {
     drawAmbient();
     drawPower();
   }
-  drawLogo(t);
   requestAnimationFrame(loop);
 }
 

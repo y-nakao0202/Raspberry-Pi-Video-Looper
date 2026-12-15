@@ -370,6 +370,7 @@ root のパスワードは `root` です。
 | `board/tt_rpi/Readme.txt` | 動画領域に入る利用者向けの説明 |
 | `board/tt_rpi/video-config.txt` | 動画領域に入る再生設定（`Config.txt`）の初期ファイル |
 | `board/tt_rpi/settings.html` | 動画領域に入る設定画面。PC のブラウザで `Config.txt` を編集する |
+| `board/tt_rpi/lss-logo.png` | LSS のロゴ。設定画面の左上に表示する（`settings.html` に埋め込んである。差し替えたら埋め込み直す） |
 | `tools/lss-settings/` | 設定画面を専用ウィンドウで開く Windows アプリ（`LSS-Settings.exe`）。ビルドで作り、動画領域に入れる。アイコンは `make-icon.py` で描く。`LiveLink.cs` が LSS の USB シリアルポートに設定を送る |
 | `tools/demo-video/make-demo.js` | 設定画面のデモ映像から、LSS で流すデモ動画（`/usr/share/lss/demo.mp4`）を作る |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash` | 起動画面の表示 |
