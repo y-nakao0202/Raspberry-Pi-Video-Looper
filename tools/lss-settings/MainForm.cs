@@ -17,11 +17,18 @@ namespace Lss
 {
     // A window with no frame of its own: settings.html draws the title bar,
     // with its buttons, and tells the window what to do over WebView2's
-    // messages. The window reads and writes config.txt, next to the exe.
+    // messages. The window reads and writes Config\Config.txt.
+    //
+    // The exe is at the top of the LSS_VIDEO drive:
+    //   LSS-Settings.exe, Readme.txt
+    //   Config\Config.txt, Config\settings.html
+    //   Videos\01_xxx.mp4 ...
     sealed class MainForm : Form
     {
-        // settings.html, config.txt and the videos, as the page sees them
+        // The drive, as the page sees it: https://lss.drive/Config/settings.html,
+        // https://lss.drive/Videos/01_xxx.mp4
         const string Host = "lss.drive";
+        const string Page = "Config/settings.html";
 
         // Logical px around the page, to resize the window by
         const int EdgeLogical = 6;
@@ -33,7 +40,9 @@ namespace Lss
         bool dirty;
         bool mayClose;
 
-        string ConfigPath => Path.Combine(folder, "config.txt");
+        string ConfigDir => Path.Combine(folder, "Config");
+        string ConfigPath => Path.Combine(ConfigDir, "Config.txt");
+        string VideoDir => Path.Combine(folder, "Videos");
 
         static string DataRoot => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LSS", "Settings");
@@ -117,10 +126,10 @@ namespace Lss
 
         async Task StartAsync()
         {
-            if (!File.Exists(Path.Combine(folder, "settings.html")))
+            if (!File.Exists(Path.Combine(folder, Page.Replace('/', '\\'))))
             {
                 MessageBox.Show(this,
-                    "settings.html が見つかりません。\nLSS_VIDEO ドライブの中の LSS-Settings.exe から起動してください。",
+                    "Config フォルダの settings.html が見つかりません。\nLSS_VIDEO ドライブの中の LSS-Settings.exe から起動してください。",
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 Close();
                 return;
@@ -182,7 +191,7 @@ namespace Lss
                 if (!e.Uri.StartsWith("https://" + Host + "/", StringComparison.OrdinalIgnoreCase))
                     e.Cancel = true;
             };
-            core.Navigate("https://" + Host + "/settings.html");
+            core.Navigate("https://" + Host + "/" + Page);
         }
 
         // WebView2Loader.dll, for this process, out of the exe into
@@ -231,7 +240,7 @@ namespace Lss
         {
             try
             {
-                Process.Start(new ProcessStartInfo(Path.Combine(folder, "settings.html")) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(Path.Combine(folder, Page.Replace('/', '\\'))) { UseShellExecute = true });
             }
             catch (Exception)
             {
@@ -288,8 +297,8 @@ namespace Lss
             }
         }
 
-        // What the page needs: config.txt (as bytes: the page finds its
-        // encoding), where it is, and the videos next to it
+        // What the page needs: Config.txt (as bytes: the page finds its
+        // encoding), where it is, and the videos in Videos
         void SendHello()
         {
             string config = null, error = null;
@@ -336,7 +345,7 @@ namespace Lss
         {
             try
             {
-                return Directory.EnumerateFiles(folder)
+                return Directory.EnumerateFiles(VideoDir)
                     .Select(Path.GetFileName)
                     .Where(n => n.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                     .ToArray();
@@ -358,6 +367,7 @@ namespace Lss
             var tmp = ConfigPath + ".new";
             try
             {
+                Directory.CreateDirectory(ConfigDir);
                 var bytes = new UTF8Encoding(false).GetBytes(text);
                 using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                 {

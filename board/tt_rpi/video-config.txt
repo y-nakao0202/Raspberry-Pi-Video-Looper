@@ -5,8 +5,9 @@
 # 書き方が正しくない行は無視し、その項目は初期値で再生します。
 # このファイルを削除した場合も、すべて初期値で再生します。
 #
-# 同じドライブの LSS-Settings.exe（Windows）か settings.html（ブラウザ）で、
-# このファイルを画面で設定できます。
+# ドライブ直下の LSS-Settings.exe（Windows）か、このフォルダの settings.html
+# （ブラウザ）で、このファイルを画面で設定できます。
+# 動画は Videos フォルダに入れます。
 
 
 # 画面への合わせ方
@@ -67,7 +68,7 @@ order=number
 #   つないだ方が必要以上に暗くなります。
 
 
-# LEDリング（GPIO18 につなぐ）
+# LEDリング（設定画面では HALO。GPIO18 につなぐ）
 light_ring_color=video
 light_ring_brightness=100
 light_ring_balance=100,100,100
@@ -76,7 +77,7 @@ light_ring_area=0-50
 light_ring_leds=40
 
 
-# LEDテープ（GPIO13 につなぐ）
+# LEDテープ（設定画面では ABYSS。GPIO13 につなぐ）
 light_tape_color=video
 light_tape_brightness=100
 light_tape_balance=100,100,100

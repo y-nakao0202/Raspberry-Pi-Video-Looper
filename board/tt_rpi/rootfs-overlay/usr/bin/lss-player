@@ -1,6 +1,7 @@
 #!/bin/sh
 #
-# Play the videos in /video in the order of their number, over and over.
+# Play the videos in /video/Videos (the LSS_VIDEO partition's Videos
+# folder) in the order of their number, over and over.
 #
 # A video is a file whose name starts with a number and ends in .mp4,
 # such as 01_intro.mp4. Gaps in the numbers do not matter. Files with
@@ -11,7 +12,7 @@
 # Otherwise the next video is started while one plays, and waits paused
 # on its first frame under it, so that it follows with no black screen.
 #
-# /video/config.txt, if present, sets how the videos play:
+# /video/Config/Config.txt, if present, sets how the videos play:
 #   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
 #   rotate=0|90|180|270           --orientation, clockwise (default: 0)
 #   order=number|random           playing order (default: number)
@@ -46,13 +47,16 @@
 #   lss-player          play (S91omxplayer runs it in the background)
 #   lss-player --list   print the videos in playing order
 
-VIDEO_DIR=/video
+# The LSS_VIDEO partition: the videos in Videos, the settings in Config.
+# FAT: the names may be in any case.
+VIDEO_ROOT=/video
+VIDEO_DIR=$VIDEO_ROOT/Videos
 WIN=0,0,440,1920
 
 # A video that fails within this many seconds could not be started
 START_TIME=5
 
-CONFIG=$VIDEO_DIR/config.txt
+CONFIG=$VIDEO_ROOT/Config/Config.txt
 LIGHT_BIN=/usr/bin/lss-light
 PLAYLIST=/run/lss-playlist
 LOG=/run/lss-player.log

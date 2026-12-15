@@ -65,32 +65,31 @@ hdmi_timings=440 1 30 20 30 1920 1 10 5 10 0 0 0 60 0 60680000 1
 disable_overscan=1
 __EOF__
 
-# Include the user guide in the video partition
-cp "${CUSTOM_BOARD_DIR}/Readme.txt" \
-   "${BINARIES_DIR}/Readme.txt"
+# The video partition, LSS_VIDEO, as the PC sees it:
+#   LSS-Settings.exe   the settings screen, on Windows (tools/lss-settings)
+#   Readme.txt         the user guide
+#   Config/Config.txt  the playback settings (lss-player reads it)
+#   Config/settings.html  the settings screen, in a browser; the app shows it
+#   Videos/            the videos
+# Made here, as genimage puts files only at the top of a FAT image; the
+# SD image (genimage0.cfg) takes it as it is.
+VIDEO_IMG="${BINARIES_DIR}/lss-video.vfat"
+rm -f "${VIDEO_IMG}"
+truncate -s 3G "${VIDEO_IMG}"
+mkfs.vfat -F 32 -n LSS_VIDEO "${VIDEO_IMG}" >/dev/null
+export MTOOLS_SKIP_CHECK=1
+mmd -i "${VIDEO_IMG}" ::Config ::Videos
+mcopy -i "${VIDEO_IMG}" "${CUSTOM_BOARD_DIR}/Readme.txt" ::Readme.txt
+mcopy -i "${VIDEO_IMG}" "${CUSTOM_BOARD_DIR}/video-config.txt" ::Config/Config.txt
+mcopy -i "${VIDEO_IMG}" "${CUSTOM_BOARD_DIR}/settings.html" ::Config/settings.html
 
-# Include the settings screen in the video partition: opened in a PC's
-# browser, it edits config.txt
-cp "${CUSTOM_BOARD_DIR}/settings.html" \
-   "${BINARIES_DIR}/settings.html"
-
-# And the Windows app that shows it in a window of its own, if it was
-# built (tools/lss-settings; the build workflow builds it). Without it,
-# the video partition goes without.
+# The Windows app, if it was built (the build workflow builds it)
 if [ -f "${CUSTOM_BOARD_DIR}/LSS-Settings.exe" ]; then
-	cp "${CUSTOM_BOARD_DIR}/LSS-Settings.exe" \
-	   "${BINARIES_DIR}/LSS-Settings.exe"
+	mcopy -i "${VIDEO_IMG}" "${CUSTOM_BOARD_DIR}/LSS-Settings.exe" ::LSS-Settings.exe
 else
 	echo "LSS-Settings.exe not built: not in the video partition"
-	sed '/"LSS-Settings.exe",/d' "${GENIMAGE_CFG}" > "${BUILD_DIR}/genimage-noapp.cfg"
-	GENIMAGE_CFG="${BUILD_DIR}/genimage-noapp.cfg"
 fi
-
-# Include the playback settings in the video partition. Kept in its own
-# folder because rpi-firmware/config.txt goes to the boot partition.
-mkdir -p "${BINARIES_DIR}/lss-video"
-cp "${CUSTOM_BOARD_DIR}/video-config.txt" \
-   "${BINARIES_DIR}/lss-video/config.txt"
+mdir -/ -i "${VIDEO_IMG}" ::
 
 echo "Generating SD image"
 rm -rf "${GENIMAGE_TMP}"

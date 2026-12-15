@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <!--
-  LIVE STAND SYSTEM settings: edits config.txt on the LSS_VIDEO drive.
+  LIVE STAND SYSTEM settings: edits Config/Config.txt on the LSS_VIDEO drive.
   Opened from the drive in a PC's browser; it needs no network. Chrome and
-  Edge save to config.txt directly; other browsers download it instead.
+  Edge save to Config.txt directly; other browsers download it instead.
   On Windows, LSS-Settings.exe (tools/lss-settings) shows this page in a
   window of its own: the page then draws the title bar and its buttons,
-  and reads and saves config.txt through the app (class "app").
-  It reads config.txt as lss-player does, and rewrites only the settings'
+  and reads and saves Config.txt through the app (class "app").
+  It reads Config.txt as lss-player does, and rewrites only the settings'
   lines: comments and the rest of the file stay as they are.
 -->
 <html lang="ja">
@@ -667,15 +667,15 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
     </div>
   </div>
   <button class="warn-chip" id="warnChip" type="button"></button>
-  <div class="file-state" id="fileState" title=""><span class="dot"></span><span id="fileName">config.txt を開いてください</span></div>
-  <button class="btn" id="btnOpen" type="button">config.txt を開く</button>
+  <div class="file-state" id="fileState" title=""><span class="dot"></span><span id="fileName">Config.txt を開いてください</span></div>
+  <button class="btn" id="btnOpen" type="button">Config.txt を開く</button>
   <button class="btn primary" id="btnSave" type="button">保存</button>
   <div class="menu-wrap">
     <button class="btn icon" id="btnMore" type="button" aria-label="そのほかの操作">⋯</button>
     <div class="menu" id="menu">
-      <button type="button" id="mDownload">config.txt をダウンロード<small>保存できないときは、これを LSS_VIDEO に上書きコピー</small></button>
-      <button type="button" id="mReload" class="only-app">config.txt を読み直す<small>保存していない変更は消えます</small></button>
-      <button type="button" id="mDefaults">すべて初期値に戻す<small>保存するまで config.txt は変わりません</small></button>
+      <button type="button" id="mDownload">Config.txt をダウンロード<small>保存できないときは、これを LSS_VIDEO の Config フォルダに上書きコピー</small></button>
+      <button type="button" id="mReload" class="only-app">Config.txt を読み直す<small>保存していない変更は消えます</small></button>
+      <button type="button" id="mDefaults">すべて初期値に戻す<small>保存するまで Config.txt は変わりません</small></button>
     </div>
   </div>
   <div class="winctl">
@@ -741,7 +741,7 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
       <input type="range" min="100" max="2400" step="50" data-bind="limit" style="--hl:var(--ok)">
       <div class="gauge"><div class="fill" id="gaugeFill"></div></div>
       <div class="gauge-read"><span>いまの推定 <b id="maNow">0</b> mA</span><span id="maNote"></span></div>
-      <div class="hint">超えそうになると、リングとテープを同じ割合で暗くします。電源アダプターの容量から Pi とディスプレイの分を引いた値以下に。</div>
+      <div class="hint">超えそうになると、HALO と ABYSS を同じ割合で暗くします。電源アダプターの容量から Pi とディスプレイの分を引いた値以下に。</div>
     </section>
 
   </div>
@@ -751,33 +751,33 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
     <div class="preview-bar" title="プレビューの映像">
       <svg class="pv-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 10s3-6 8.5-6 8.5 6 8.5 6-3 6-8.5 6-8.5-6-8.5-6z"/><circle cx="10" cy="10" r="2.6"/></svg>
       <button type="button" id="btnDemo" class="on">デモ映像</button>
-      <button type="button" id="btnVideo" title="LSS_VIDEO の動画（01_xxx.mp4 など）を選ぶと、合わせ方・回転・LED の色を確かめられます。動画はこのパソコンの中で再生するだけです。">動画で試す</button>
+      <button type="button" id="btnVideo" title="LSS_VIDEO の Videos フォルダの動画（01_xxx.mp4 など）を選ぶと、合わせ方・回転・LED の色を確かめられます。動画はこのパソコンの中で再生するだけです。">動画で試す</button>
     </div>
     <div class="vpick" id="vpick" hidden></div>
-    <div class="callout" data-tab="ring" style="--hl:var(--ring)"><b>RING</b><span id="ringCall"></span></div>
-    <canvas id="ringCanvas" data-tab="ring" aria-label="LED リング"></canvas>
+    <div class="callout" data-tab="ring" style="--hl:var(--ring)"><b>HALO</b><span id="ringCall"></span></div>
+    <canvas id="ringCanvas" data-tab="ring" aria-label="HALO"></canvas>
     <div class="screen-wrap">
       <div class="screen" id="screen">
         <canvas id="screenCanvas" width="220" height="960"></canvas>
         <div class="bands" id="bands">
-          <div class="band ring" data-strip="ring"><div class="h top" data-edge="0"></div><div class="h bot" data-edge="1"></div><div class="tag">RING<span></span></div></div>
-          <div class="band tape" data-strip="tape"><div class="h top" data-edge="0"></div><div class="h bot" data-edge="1"></div><div class="tag">TAPE<span></span></div></div>
+          <div class="band ring" data-strip="ring"><div class="h top" data-edge="0"></div><div class="h bot" data-edge="1"></div><div class="tag">HALO<span></span></div></div>
+          <div class="band tape" data-strip="tape"><div class="h top" data-edge="0"></div><div class="h bot" data-edge="1"></div><div class="tag">ABYSS<span></span></div></div>
         </div>
         <div class="source-chip" id="sourceChip">DEMO</div>
         <div class="screen-label">DISPLAY 440 × 1920</div>
       </div>
     </div>
-    <canvas id="tapeCanvas" data-tab="tape" aria-label="LED テープ"></canvas>
-    <div class="callout" data-tab="tape" style="--hl:var(--tape)"><b>TAPE</b><span id="tapeCall"></span></div>
+    <canvas id="tapeCanvas" data-tab="tape" aria-label="ABYSS"></canvas>
+    <div class="callout" data-tab="tape" style="--hl:var(--tape)"><b>ABYSS</b><span id="tapeCall"></span></div>
   </section>
 
   <!-- ===== right: the LEDs ===== -->
   <div class="col">
     <section class="panel">
-      <div class="section-head"><h2>LIGHTS</h2><span>LED リングと LED テープ</span></div>
+      <div class="section-head"><h2>LIGHTS</h2><span>HALO と ABYSS</span></div>
       <div class="tabs">
-        <button class="tab" type="button" data-tab="ring" style="--hl:var(--ring);color:var(--ring)"><span class="sw"></span><span><b>RING</b><small>リング（GPIO18）</small></span></button>
-        <button class="tab" type="button" data-tab="tape" style="--hl:var(--tape);color:var(--tape)"><span class="sw"></span><span><b>TAPE</b><small>テープ（GPIO13）</small></span></button>
+        <button class="tab" type="button" data-tab="ring" style="--hl:var(--ring);color:var(--ring)"><span class="sw"></span><span><b>HALO</b><small>GPIO18</small></span></button>
+        <button class="tab" type="button" data-tab="tape" style="--hl:var(--tape);color:var(--tape)"><span class="sw"></span><span><b>ABYSS</b><small>GPIO13</small></span></button>
       </div>
       <div id="editors"></div>
     </section>
@@ -786,7 +786,7 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
 
 <footer>
   <span class="only-browser"><b>1</b>Pi を PC につなぐ（LSS_VIDEO ドライブが出ます）</span>
-  <span class="only-browser"><b>2</b>「config.txt を開く」で LSS_VIDEO の config.txt を選ぶ</span>
+  <span class="only-browser"><b>2</b>「Config.txt を開く」で LSS_VIDEO の Config フォルダの Config.txt を選ぶ</span>
   <span class="only-browser"><b>3</b>設定して「保存」</span>
   <span class="only-browser"><b>4</b>Pi を USB 電源につなぎ直すと反映</span>
   <span class="only-app"><b>1</b>設定する</span>
@@ -797,7 +797,7 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
 <div class="modal" id="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <h3 id="modalTitle">保存していない変更があります</h3>
-    <p>閉じる前に config.txt に保存しますか？</p>
+    <p>閉じる前に Config.txt に保存しますか？</p>
     <div class="modal-btns">
       <button class="btn" type="button" data-act="cancel">キャンセル</button>
       <button class="btn" type="button" data-act="discard">保存しないで閉じる</button>
@@ -863,16 +863,7 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
       <div class="rgb-row"><i>R</i><input type="range" min="0" max="100" step="1" data-bind="S.bal.0" style="--track:linear-gradient(90deg,#1a0505,#ff3030);--hl:#ff3030"><span class="val"><output data-show="S.bal.0"></output></span></div>
       <div class="rgb-row"><i>G</i><input type="range" min="0" max="100" step="1" data-bind="S.bal.1" style="--track:linear-gradient(90deg,#051a08,#30ff5a);--hl:#30ff5a"><span class="val"><output data-show="S.bal.1"></output></span></div>
       <div class="rgb-row"><i>B</i><input type="range" min="0" max="100" step="1" data-bind="S.bal.2" style="--track:linear-gradient(90deg,#05081a,#3a6bff);--hl:#3a6bff"><span class="val"><output data-show="S.bal.2"></output></span></div>
-      <div class="hint">リングとテープの色味をそろえるとき、強すぎる色を下げます。両方を白（#FFFFFF）にして見比べると合わせやすくなります。</div>
-    </div>
-
-    <div class="field">
-      <div class="label"><b>LED の数</b><span class="hint" style="margin:0">つながないときは 0</span></div>
-      <div class="stepper">
-        <button type="button" data-step="-1" aria-label="減らす">−</button>
-        <input type="number" min="0" max="300" step="1" data-bind="S.leds" inputmode="numeric">
-        <button type="button" data-step="1" aria-label="増やす">＋</button>
-      </div>
+      <div class="hint">HALO と ABYSS の色味をそろえるとき、強すぎる色を下げます。両方を白（#FFFFFF）にして見比べると合わせやすくなります。</div>
     </div>
 
     <div class="field" data-only="tape">
@@ -1079,7 +1070,7 @@ function template(st) {
  * ================================================================ */
 
 let S = defaults();
-let source = null;          // config.txt as read, or null
+let source = null;          // Config.txt as read, or null
 let fileHandle = null;      // File System Access handle, Chrome/Edge
 let fileLabel = '';
 let dirty = false;
@@ -1105,7 +1096,7 @@ function load(text, label, quiet) {
   if (ignoredLines.length)
     toast('読み込みました。書き方が正しくない行が ' + ignoredLines.length + ' 行あり、その項目は初期値にしています（保存すると直ります）。', 'bad', ignoredLines.join('\n'));
   else if (!quiet)
-    toast('config.txt を読み込みました。', 'ok');
+    toast('Config.txt を読み込みました。', 'ok');
 }
 
 async function openConfig() {
@@ -1149,7 +1140,7 @@ async function save() {
       let h = fileHandle;
       if (!h) {
         h = await window.showSaveFilePicker({
-          suggestedName: 'config.txt',
+          suggestedName: 'Config.txt',
           types: [{ description: '設定ファイル', accept: { 'text/plain': ['.txt'] } }],
         });
       }
@@ -1158,7 +1149,7 @@ async function save() {
       await w.close();
       fileHandle = h;
       source = text;
-      fileLabel = h.name || 'config.txt';
+      fileLabel = h.name || 'Config.txt';
       ignoredLines = [];
       dirty = false;
       refresh();
@@ -1175,11 +1166,11 @@ async function save() {
 function download(text) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text || serialize(S, source)], { type: 'text/plain' }));
-  a.download = 'config.txt';
+  a.download = 'Config.txt';
   document.body.appendChild(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-  toast('config.txt をダウンロードしました。LSS_VIDEO ドライブの config.txt に上書きコピーしてください。', 'ok');
+  toast('Config.txt をダウンロードしました。LSS_VIDEO ドライブの Config フォルダの Config.txt に上書きコピーしてください。', 'ok');
 }
 
 if (!HOST)
@@ -1203,7 +1194,7 @@ document.addEventListener('keydown', e => {
  * ================================================================ */
 
 let tab = 'ring';
-let place = '';             // in the app: where config.txt is
+let place = '';             // in the app: the drive Config.txt is on
 let sentDirty = false;
 let driveVideos = [];
 
@@ -1324,7 +1315,7 @@ $('#mDefaults').addEventListener('click', () => {
   S = defaults();
   dirty = true;
   refresh();
-  toast('すべて初期値に戻しました。保存すると config.txt に書き込みます。', 'ok');
+  toast('すべて初期値に戻しました。保存すると Config.txt に書き込みます。', 'ok');
 });
 $('#warnChip').addEventListener('click', () =>
   toast('書き方が正しくなかった行（保存すると正しい書き方に直ります）', 'bad', ignoredLines.join('\n')));
@@ -1368,7 +1359,7 @@ function refresh(keep) {
     band.style.height = (s.area[1] - s.area[0]) + '%';
     $('.tag span', band).textContent = s.area[0] + '–' + s.area[1] + '%';
 
-    $('#' + strip + 'Call').textContent = s.leds ? s.leds + ' LEDs · ' + modeLabel(s) : 'なし';
+    $('#' + strip + 'Call').textContent = s.leds ? modeLabel(s) : 'なし';
   }
   $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
 
@@ -1376,12 +1367,12 @@ function refresh(keep) {
   fs.classList.toggle('loaded', !!source && !dirty);
   fs.classList.toggle('dirty', dirty);
   if (HOST)
-    $('#fileName').textContent = (place ? place + ' › ' : '') + 'config.txt' +
+    $('#fileName').textContent = (place ? place + ' › ' : '') + 'Config › Config.txt' +
       (source == null ? '（まだありません）' : '') + (dirty ? ' ・ 未保存の変更があります' : '');
   else
     $('#fileName').textContent = source == null
-      ? (dirty ? '新しい設定 ・ まだ保存していません' : 'config.txt を開いてください')
-      : (fileLabel || 'config.txt') + (dirty ? ' ・ 未保存の変更があります' : '');
+      ? (dirty ? '新しい設定 ・ まだ保存していません' : 'Config.txt を開いてください')
+      : (fileLabel || 'Config.txt') + (dirty ? ' ・ 未保存の変更があります' : '');
   if (dirty !== sentDirty) {
     sentDirty = dirty;
     hostSend({ type: 'dirty', value: dirty });
@@ -1819,13 +1810,13 @@ function showPicker() {
       b.innerHTML = '<b></b><span></span>';
       b.querySelector('b').textContent = String(i + 1).padStart(2, '0');
       b.querySelector('span').textContent = name;
-      b.addEventListener('click', () => { p.hidden = true; playVideo(encodeURIComponent(name), name); });
+      b.addEventListener('click', () => { p.hidden = true; playVideo('/Videos/' + encodeURIComponent(name), name); });
       p.appendChild(b);
     });
   } else {
     const d = document.createElement('div');
     d.className = 'none';
-    d.textContent = 'このドライブに再生する動画（01_xxx.mp4 など）がありません。';
+    d.textContent = 'Videos フォルダに再生する動画（01_xxx.mp4 など）がありません。';
     p.appendChild(d);
   }
   p.appendChild(document.createElement('hr'));
@@ -1895,18 +1886,18 @@ if (HOST) {
         place = m.place || '';
         driveVideos = playOrder(m.videos || []);
         document.documentElement.classList.toggle('maximized', !!m.maximized);
-        if (m.error) toast('config.txt を読めませんでした: ' + m.error, 'bad');
+        if (m.error) toast('Config.txt を読めませんでした: ' + m.error, 'bad');
         if (m.config != null) {
           const bin = atob(m.config), bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          load(decode(bytes.buffer), 'config.txt', true);
+          load(decode(bytes.buffer), 'Config.txt', true);
         } else {
           S = defaults();
           source = null;
           ignoredLines = [];
           dirty = false;
           refresh();
-          if (!m.error) toast('config.txt がないので、初期値を表示しています。「保存」で作ります。', 'ok');
+          if (!m.error) toast('Config.txt がないので、初期値を表示しています。「保存」で作ります。', 'ok');
         }
         break;
       }

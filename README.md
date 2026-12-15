@@ -54,16 +54,32 @@ LSS ロゴは、Linux の起動中に画面が使えるようになった時点�
 | --- | --- |
 | `USB STORAGE MODE` | PC に接続中（正常） |
 | `STARTING VIDEO` | 再生を開始中（正常） |
-| `VIDEO NOT FOUND` | 動画領域に、番号の付いた動画（`01_xxx.mp4` など）がない |
+| `VIDEO NOT FOUND` | 動画領域の `Videos` フォルダに、番号の付いた動画（`01_xxx.mp4` など）がない |
 | `VIDEO FAILED` | どの動画も再生できなかった（動画の形式が合わないなど） |
 | `VIDEO MOUNT FAILED` / `ERROR VIDEO PARTITION` | 動画領域を読めない |
 
 ## 動画の入れ替え
 
 1. Pi Zero の USB データ用ポートと PC を USB ケーブルでつなぐ
-2. PC に `LSS_VIDEO` ドライブが出たら、動画をコピーする（不要な動画は削除する）
+2. PC に `LSS_VIDEO` ドライブが出たら、`Videos` フォルダに動画をコピーする（不要な動画は削除する）
 3. ドライブを安全に取り外し、PC からケーブルを抜く
 4. 通常の USB 電源につなぐと、動画が番号順に再生される
+
+### 動画領域（`LSS_VIDEO`）の中身
+
+```
+LSS_VIDEO
+├── LSS-Settings.exe     設定画面（Windows）
+├── Readme.txt           利用者向けの説明
+├── Config
+│   ├── Config.txt       再生と LED の設定（lss-player が読む）
+│   └── settings.html    設定画面（ブラウザ。LSS-Settings.exe もこれを表示する）
+└── Videos               再生する動画（01_xxx.mp4 など）
+```
+
+- 再生するのは `Videos` フォルダの動画だけです。ドライブの直下に置いた動画は再生しません。
+- FAT なので、フォルダやファイルの名前の大文字・小文字は区別しません（`videos`、`config.txt` でも読みます）。
+- この中身は `board/tt_rpi/post-image.sh` が作ります（genimage の vfat はフォルダを作れないため、mtools で作っています）。
 
 ### 動画の名前と再生順
 
@@ -93,29 +109,32 @@ omxplayer は1回の起動で1本の動画しか再生できず、起動には P
 - 準備に3回続けて失敗したら（DBus が使えない、GPU のメモリが足りないなど）、準備をやめて、前と同じく1本ずつ起動します。そのときは切り替えで一瞬黒くなります。準備できなかった動画も、そのあと普通に起動して再生します。
 - 準備の失敗は `/run/lss-player.log` に残ります（`could not get ready ahead: …`、`getting the next video ready does not work here: off` など）。
 
-### 設定画面（`LSS-Settings.exe` / `settings.html`）
+### 設定画面（`LSS-Settings.exe` / `Config/settings.html`）
 
-動画領域（`LSS_VIDEO`）に入っている設定画面で、下の `config.txt` のすべての項目を設定できます。ネットワークは使いません。
+動画領域（`LSS_VIDEO`）に入っている設定画面で、下の `Config.txt` の項目を設定できます。ネットワークは使いません。
 
-- **Windows:** `LSS-Settings.exe` をダブルクリックします。ブラウザらしさのない専用のウィンドウで開き、同じドライブの `config.txt` を自動で読み込みます。設定して「保存」（Ctrl+S）し、Pi を USB 電源につなぎ直すと反映されます。
+- 設定画面では、LED リングを **HALO**、LED テープを **ABYSS** と表示します（`Config.txt` の項目名は `light_ring_*` / `light_tape_*` のままです）。
+- LED の数（`light_ring_leds` / `light_tape_leds`）は設定画面に出しません。変えるときは `Config.txt` を直接編集します。設定画面で保存しても、`Config.txt` の LED の数はそのまま残ります。
+
+- **Windows:** `LSS-Settings.exe` をダブルクリックします。ブラウザらしさのない専用のウィンドウで開き、同じドライブの `Config/Config.txt` を自動で読み込みます。設定して「保存」（Ctrl+S）し、Pi を USB 電源につなぎ直すと反映されます。
   - ウィンドウには枠もアドレスバーもなく、タイトルバー（ドラッグで移動、ダブルクリックで最大化）と最小化・最大化・閉じるボタンを、設定画面の中に描いています。縁をドラッグすると大きさを変えられます。アイコンも LSS のものです。
   - 保存していない変更があるまま閉じようとすると、保存するかどうかを聞きます。
-  - 「動画で試す」で、ドライブの動画を再生順の一覧から選べます。
-  - 中身は `settings.html` をそのまま表示するアプリです（[`tools/lss-settings`](tools/lss-settings)、C#、.NET Framework 4.8 と WebView2。どちらも Windows 10 / 11 に入っています）。WebView2 のライブラリは exe の中に入れてあり、ファイルは1つです。動かすときに `%LOCALAPPDATA%\LSS\Settings` を作業用に使い、ドライブに書き込むのは、保存するときの `config.txt` だけです。
+  - 「動画で試す」で、`Videos` フォルダの動画を再生順の一覧から選べます。
+  - 中身は `settings.html` をそのまま表示するアプリです（[`tools/lss-settings`](tools/lss-settings)、C#、.NET Framework 4.8 と WebView2。どちらも Windows 10 / 11 に入っています）。WebView2 のライブラリは exe の中に入れてあり、ファイルは1つです。動かすときに `%LOCALAPPDATA%\LSS\Settings` を作業用に使い、ドライブに書き込むのは、保存するときの `Config.txt` だけです。
   - WebView2 ランタイムがない PC では、ブラウザで `settings.html` を開きます。
   - 署名のないアプリなので、PC の設定によっては Windows に止められることがあります（Smart App Control など）。そのときは `settings.html` をブラウザで使ってください。
-- **Mac など:** `settings.html` をダブルクリックすると、ブラウザで開きます。「config.txt を開く」で `LSS_VIDEO` の `config.txt` を選び、設定して「保存」します。そのあと Pi を USB 電源につなぎ直すと反映されます。
-- **保存のしかた:** Chrome と Edge では、`config.txt` にそのまま上書き保存します（File System Access API）。Safari や Firefox では、ダウンロードした `config.txt` を `LSS_VIDEO` に上書きコピーします（右上の「⋯」からもダウンロードできます）。
+- **Mac など:** `Config` フォルダの `settings.html` をダブルクリックすると、ブラウザで開きます。「Config.txt を開く」で同じフォルダの `Config.txt` を選び、設定して「保存」します。そのあと Pi を USB 電源につなぎ直すと反映されます。
+- **保存のしかた:** Chrome と Edge では、`Config.txt` にそのまま上書き保存します（File System Access API）。Safari や Firefox では、ダウンロードした `Config.txt` を `LSS_VIDEO` の `Config` フォルダに上書きコピーします（右上の「⋯」からもダウンロードできます）。
 - **書き換えるのは設定の行だけ:** コメントや空行、知らない行はそのまま残します。ファイルにない項目は、末尾に足します。書き方が正しくない行は「読めなかった行」として知らせ、保存すると正しい書き方に直します。
 - **読み方は `lss-player` と同じ:** 大文字・小文字や空白を区別せず、正しくない行は無視して初期値にします。
-- **プレビュー:** 中央に、縦長ディスプレイ、リング、テープが光るようすを表示します。`lss-light` と同じ計算をしているので、色の取り方（範囲・ガンマ補正）、明るさ、色味、虹色、電流の上限による減光が、そのまま反映されます。
-  - 「動画で試す」で `LSS_VIDEO` の動画を選ぶと、合わせ方と回転もその動画で確かめられます（ブラウザで再生できる形式のみ）。
-  - 画面上の色を取る範囲（RING / TAPE の帯）は、ドラッグして動かせます。
+- **プレビュー:** 中央に、縦長ディスプレイ、HALO（リング）、ABYSS（テープ）が光るようすを表示します。`lss-light` と同じ計算をしているので、色の取り方（範囲・ガンマ補正）、明るさ、色味、虹色、電流の上限による減光が、そのまま反映されます。
+  - 「動画で試す」で `Videos` フォルダの動画を選ぶと、合わせ方と回転もその動画で確かめられます（ブラウザで再生できる形式のみ）。
+  - 画面上の色を取る範囲（HALO / ABYSS の帯）は、ドラッグして動かせます。
 - 文字コードは UTF-8 で保存します（Shift_JIS のファイルも読めます）。改行コード（CRLF / LF）は元のファイルに合わせます。
 
-### 再生設定（`config.txt`）
+### 再生設定（`Config/Config.txt`）
 
-動画領域の `config.txt` で、再生のしかたを変えられます。書き方は `項目=値` です。PC で書き換えて保存し、USB 電源につなぎ直すと反映されます。上の設定画面でも変えられます。
+動画領域の `Config` フォルダの `Config.txt` で、再生のしかたを変えられます。書き方は `項目=値` です。PC で書き換えて保存し、USB 電源につなぎ直すと反映されます。上の設定画面でも変えられます。
 
 | 項目 | 値 | 内容 |
 | --- | --- | --- |
@@ -142,11 +161,13 @@ omxplayer は1回の起動で1本の動画しか再生できず、起動には P
 | `light_limit` | `100`〜`2400`（初期値 `1000`） | LED 全体（リングとテープの合計）に流す電流の上限（mA）。超えそうになると自動で暗くする |
 
 - `#` から行末まではコメントです。大文字・小文字、空白、Windows の改行コード、UTF-8 の BOM は区別しません。
-- 書き方が正しくない行は無視し、その項目は初期値で再生します。`config.txt` がなければ、すべて初期値で再生します。
-- 各項目の説明を書いた `config.txt` が、最初から動画領域に入っています（元のファイルは `board/tt_rpi/video-config.txt`）。
+- 書き方が正しくない行は無視し、その項目は初期値で再生します。`Config.txt` がなければ、すべて初期値で再生します。
+- 各項目の説明を書いた `Config.txt` が、最初から `Config` フォルダに入っています（元のファイルは `board/tt_rpi/video-config.txt`）。
 - 読み込んだ設定と無視した行は、シリアルコンソールの `/run/lss-player.log` で確認できます。
 
 ## LED リングとテープ
+
+設定画面では、リングを **HALO**、テープを **ABYSS** と表示します。
 
 再生中は、LED リング（WS2812B、40個）と LED テープ（WS2812B 互換、5V、350mm で56個）を光らせます。リングとテープは、それぞれ別に光らせ方と明るさを決められます。
 
@@ -171,14 +192,14 @@ omxplayer は1回の起動で1本の動画しか再生できず、起動には P
 
 リングとテープは、どちらか一方だけでも、両方つながなくてもかまいません。どのつなぎ方でも、同じイメージで動画は普通に再生します。
 
-| つなぐもの | `config.txt` |
+| つなぐもの | `Config.txt` |
 | --- | --- |
 | リングとテープ | そのまま（初期値） |
 | リングだけ | `light_tape_leds=0` |
 | テープだけ | `light_ring_leds=0` |
 | どちらもつながない | どちらも `0`（または `off`） |
 
-- WS2812B は、つながっているかどうかを Pi から読み取れません。そのため、つないでいない方は `config.txt` で `0` にします。
+- WS2812B は、つながっているかどうかを Pi から読み取れません。そのため、つないでいない方は `Config.txt` で `0` にします。
 - 設定を変えなくても、つないだ方は光ります。ただし電流の上限（`light_limit`）は、つないでいない方の分も含めて計算するので、つないだ方が必要以上に暗くなります。
 - どちらもつながないときは、設定を変えなくても再生には影響しません。両方の数を `0` にすると、`lss-light` を起動しないので、色の読み取りも止まります。
 - `lss-light` が LED を使えずに止まっても、動画の再生は続きます。
@@ -237,7 +258,7 @@ LED を使えなかったときは、`lss-light: LEDs: ...` の行に理由が�
 | --- | --- | --- | --- | --- |
 | 1 | （なし） | FAT | 64MB | ファームウェア、カーネル、`config.txt` |
 | 2 | （なし） | ext4 | 160MB | Linux 本体 |
-| 3 | `LSS_VIDEO` | FAT32 | 3GB | 動画、`config.txt`、`LSS-Settings.exe`、`settings.html`、`Readme.txt` |
+| 3 | `LSS_VIDEO` | FAT32 | 3GB | `LSS-Settings.exe`、`Readme.txt`、`Config/`（`Config.txt`、`settings.html`）、`Videos/`（動画） |
 
 イメージ全体は約 3.5GB です。4GB 以上の SD カードに書き込めます。
 
@@ -267,6 +288,14 @@ boot 領域（`/boot`）も同じ方法で書き込み可能にできます。
 1. GitHub の Actions タブで「Build LSS Pi Zero image (experimental)」を開き、Run workflow を押す
 2. 完了したら、成果物 `lss-pi-zero-image` の `sdcard.img.xz` をダウンロードする（保存期間は7日）
 3. Raspberry Pi Imager などで SD カードに書き込む（圧縮されたままで書き込めます）
+
+ビルドは約30分です（はじめは約2時間）。速くするために、次のようにしています。
+
+- **CPU をすべて使う:** `make` に `-j` を付けません。付けると、Buildroot はパッケージを合わせてその数の並列でしか作りません。
+- **キャッシュ:** Buildroot がダウンロードするソース（`dl/`）と、コンパイル結果のキャッシュ（ccache）を、GitHub Actions のキャッシュに残し、次のビルドで使います。
+- **ツールチェーン:** gcc や glibc をビルドせず、Bootlin の既製のツールチェーン（armv6-eabihf、glibc、bleeding-edge 2020.08-1: gcc 10.2、glibc 2.32、カーネルヘッダ 5.4）を使います。
+- **カーネル:** 使わない機能を外しています（「カスタマイズ」のカーネルの機能）。
+- **パッケージ:** 再生に使わないパッケージ（openssl、libgcrypt、libcec、fontconfig、libdrm、pixman、mpg123 など）を入れていません。
 
 ### 手元でビルドする場合
 
@@ -320,17 +349,17 @@ root のパスワードは `root` です。
 | ファイル | 役割 |
 | --- | --- |
 | `configs/rpi0w_tt_defconfig` | Buildroot の設定（Pi Zero W 用） |
-| `board/tt_rpi/post-image.sh` | `config.txt` と `cmdline.txt` を作り、SD イメージを組み立てる |
+| `board/tt_rpi/post-image.sh` | ファームウェアの `config.txt` と `cmdline.txt`、動画領域（`LSS_VIDEO`）を作り、SD イメージを組み立てる |
 | `board/tt_rpi/genimage0.cfg` | SD カードのパーティション構成 |
 | `board/tt_rpi/linux-lss.config` | カーネル設定の差分。使わない機能を外す |
 | `board/tt_rpi/Readme.txt` | 動画領域に入る利用者向けの説明 |
-| `board/tt_rpi/video-config.txt` | 動画領域に入る再生設定（`config.txt`）の初期ファイル |
-| `board/tt_rpi/settings.html` | 動画領域に入る設定画面。PC のブラウザで `config.txt` を編集する |
+| `board/tt_rpi/video-config.txt` | 動画領域に入る再生設定（`Config.txt`）の初期ファイル |
+| `board/tt_rpi/settings.html` | 動画領域に入る設定画面。PC のブラウザで `Config.txt` を編集する |
 | `tools/lss-settings/` | 設定画面を専用ウィンドウで開く Windows アプリ（`LSS-Settings.exe`）。ビルドで作り、動画領域に入れる。アイコンは `make-icon.py` で描く |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash` | 起動画面の表示 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage` | USB ストレージモードと再生モードの判定 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画領域のマウントと、再生の開始 |
-| `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順（またはランダム）に再生し、再生できない動画を飛ばす。`config.txt` を読む |
+| `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順（またはランダム）に再生し、再生できない動画を飛ばす。`Config.txt` を読む |
 | `board/tt_rpi/rootfs-overlay/etc/fstab` | 各領域のマウント設定（読み取り専用） |
 | `external/` | LSS 独自の Buildroot パッケージ（`BR2_EXTERNAL`） |
 | `external/package/lss-light/src/lss-light.c` | LED リングとテープを、画面の色や指定の色で光らせる |
