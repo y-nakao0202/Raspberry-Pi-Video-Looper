@@ -234,7 +234,8 @@ button { cursor: pointer; }
 .vpick {
   position: absolute;
   top: 44px;
-  left: 0;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 6;
   width: 300px;
   max-height: 340px;
@@ -271,7 +272,7 @@ button { cursor: pointer; }
   grid-template-columns: minmax(300px, 340px) minmax(0, 1fr) minmax(340px, 390px);
   gap: 22px;
   padding: 22px 24px 18px;
-  min-height: calc(100vh - 67px - 54px);
+  min-height: calc(100vh - 67px);
 }
 .panel {
   border: 1px solid var(--line);
@@ -581,10 +582,10 @@ input[type=color]::-moz-color-swatch { border: 0; border-radius: 14px; }
 }
 
 .preview-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
   z-index: 4;
+  flex: none;
+  align-self: center;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -620,19 +621,7 @@ input[type=color]::-moz-color-swatch { border: 0; border-radius: 14px; }
 @keyframes livePulse { 50% { box-shadow: 0 0 2px var(--ok); opacity: 0.55; } }
 @keyframes liveSpin { to { transform: rotate(360deg); } }
 
-/* ---------- footer, toast ---------- */
-footer {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 26px;
-  justify-content: center;
-  padding: 14px 24px 22px;
-  color: var(--muted);
-  font-size: 12px;
-}
-footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var(--mono); }
+/* ---------- toast ---------- */
 .toast {
   position: fixed;
   left: 50%;
@@ -655,17 +644,30 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
 .toast pre { margin: 8px 0 0; font-family: var(--mono); font-size: 12px; color: var(--warn); white-space: pre-wrap; }
 
 @media (max-width: 1180px) {
-  .layout { grid-template-columns: 1fr 1fr; }
-  .stage { grid-column: 1 / -1; order: -1; }
-  .screen { height: 560px; }
+  html:not(.app) .layout { grid-template-columns: 1fr 1fr; }
+  html:not(.app) .stage { grid-column: 1 / -1; order: -1; }
+  html:not(.app) .screen { height: 560px; }
 }
 @media (max-width: 760px) {
-  .layout { grid-template-columns: 1fr; padding: 14px; }
-  .topbar { flex-wrap: wrap; }
-  .brand { width: 100%; }
-  .band .tag { display: none; }
-  .preview-bar { position: static; align-self: center; }
+  html:not(.app) .layout { grid-template-columns: 1fr; padding: 14px; }
+  html:not(.app) .topbar { flex-wrap: wrap; }
+  html:not(.app) .brand { width: 100%; }
+  html:not(.app) .band .tag { display: none; }
 }
+
+/* ---------- in the app: all on one screen, no scrolling ----------
+ * Made for 900 px of height: fitApp() zooms the page to the window, and
+ * sets the body's height. The stand takes the height left. */
+.app, .app body { overflow: hidden; }
+.app body { display: flex; flex-direction: column; }
+.app .topbar { flex: none; }
+.app .layout { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.app .stage { min-height: 0; justify-content: flex-start; gap: 10px; }
+.app #ringCanvas { width: 200px; height: 200px; flex: none; }
+.app #tapeCanvas { flex: none; }
+.app .callout { flex: none; }
+.app .screen-wrap { flex: 1 1 0; min-height: 0; margin-bottom: 4px; }
+.app .screen { height: 100%; }
 </style>
 </head>
 <body>
@@ -754,7 +756,7 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
       <input type="range" min="100" max="2400" step="50" data-bind="limit" style="--hl:var(--ok)">
       <div class="gauge"><div class="fill" id="gaugeFill"></div></div>
       <div class="gauge-read"><span>いまの推定 <b id="maNow">0</b> mA</span><span id="maNote"></span></div>
-      <div class="hint">超えそうになると、HALO と ABYSS を同じ割合で暗くします。電源アダプターの容量から Pi とディスプレイの分を引いた値以下に。</div>
+      <div class="hint">超えそうになると、HALO と ABYSS を同じ割合で暗くします。電源アダプターの容量から、LSS 本体とディスプレイの分を引いた値以下に。</div>
     </section>
 
   </div>
@@ -791,23 +793,13 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
     <section class="panel">
       <div class="section-head"><h2>LIGHTS</h2><span>HALO と ABYSS</span></div>
       <div class="tabs">
-        <button class="tab" type="button" data-tab="ring" style="--hl:var(--ring);color:var(--ring)"><span class="sw"></span><span><b>HALO</b><small>GPIO18</small></span></button>
-        <button class="tab" type="button" data-tab="tape" style="--hl:var(--tape);color:var(--tape)"><span class="sw"></span><span><b>ABYSS</b><small>GPIO13</small></span></button>
+        <button class="tab" type="button" data-tab="ring" style="--hl:var(--ring);color:var(--ring)"><span class="sw"></span><span><b>HALO</b></span></button>
+        <button class="tab" type="button" data-tab="tape" style="--hl:var(--tape);color:var(--tape)"><span class="sw"></span><span><b>ABYSS</b></span></button>
       </div>
       <div id="editors"></div>
     </section>
   </div>
 </main>
-
-<footer>
-  <span class="only-browser"><b>1</b>Pi を PC につなぐ（LSS_VIDEO ドライブが出ます）</span>
-  <span class="only-browser"><b>2</b>「Config.txt を開く」で LSS_VIDEO の Config フォルダの Config.txt を選ぶ</span>
-  <span class="only-browser"><b>3</b>設定して「保存」</span>
-  <span class="only-browser"><b>4</b>Pi を USB 電源につなぎ直すと反映</span>
-  <span class="only-app"><b>1</b>設定する</span>
-  <span class="only-app"><b>2</b>「保存」（Ctrl+S）</span>
-  <span class="only-app"><b>3</b>Pi を USB 電源につなぎ直すと反映</span>
-</footer>
 
 <div class="modal" id="modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -855,7 +847,7 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
     </div>
 
     <div class="field when" data-when="rainbow">
-      <div class="hint" style="margin:0">動画に関係なく、虹色がくるくる回りながら色を変えます（5秒で1周）。</div>
+      <div class="hint" style="margin:0">動画に関係なく、虹色が回転しながら色を変えます（5秒で1周）。</div>
     </div>
 
     <div class="field when" data-when="color">
@@ -905,6 +897,20 @@ const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 /* LSS-Settings.exe: WebView2 messages to and from the app */
 const HOST = window.chrome && window.chrome.webview ? window.chrome.webview : null;
 if (HOST) document.documentElement.classList.add('app');
+
+/* In the app, all on one screen: the page is made for DESIGN_W x
+ * DESIGN_H, and zoomed (CSS zoom) to the window, smaller or larger.
+ * Viewport units do not follow zoom: the body gets its height here. */
+const DESIGN_W = 1280, DESIGN_H = 900;
+function fitApp() {
+  const z = Math.max(0.5, Math.min(1.25, innerWidth / DESIGN_W, innerHeight / DESIGN_H));
+  document.documentElement.style.zoom = z;
+  document.body.style.height = innerHeight / z + 'px';
+}
+if (HOST) {
+  fitApp();
+  addEventListener('resize', fitApp);
+}
 function hostSend(msg) { if (HOST) HOST.postMessage(msg); }
 
 /* ================================================================
@@ -1179,7 +1185,7 @@ async function save() {
       ignoredLines = [];
       dirty = false;
       refresh();
-      toast('保存しました。Pi を USB 電源につなぎ直すと反映されます。', 'ok');
+      toast('保存しました。LSS を USB 電源につなぎ直すと反映されます。', 'ok');
       return;
     } catch (e) {
       if (e && e.name === 'AbortError') return;
@@ -2039,7 +2045,7 @@ if (HOST) {
           dirty = false;
           refresh();
           if (closeAfterSave) { hostSend({ type: 'close', force: true }); return; }
-          toast('保存しました。Pi を USB 電源につなぎ直すと反映されます。', 'ok');
+          toast('保存しました。LSS を USB 電源につなぎ直すと反映されます。', 'ok');
         } else {
           closeAfterSave = false;
           toast('保存できませんでした: ' + (m.error || ''), 'bad');
