@@ -11,7 +11,7 @@
 - 複数の動画を番号順に再生。再生できない動画は飛ばす
 - LED リング（WS2812B）と LED テープを、再生中の動画の色か指定した色で光らせる
 - PC に USB でつなぐと USB メモリとして見え、動画を差し替えられる
-- 再生と LED の設定は、ブラウザで開く設定画面（`settings.html`）でも変えられる。LED の光り方をその場でプレビューできる
+- 再生と LED の設定は、設定画面でも変えられる。Windows ではアプリ（`LSS-Settings.exe`）、Mac などではブラウザ（`settings.html`）で開く。LED の光り方をその場でプレビューできる
 - ネットワーク機能なし
 - 再生中は SD カードに何も書き込まない（電源を抜いて終わらせても安全）
 
@@ -93,11 +93,18 @@ omxplayer は1回の起動で1本の動画しか再生できず、起動には P
 - 準備に3回続けて失敗したら（DBus が使えない、GPU のメモリが足りないなど）、準備をやめて、前と同じく1本ずつ起動します。そのときは切り替えで一瞬黒くなります。準備できなかった動画も、そのあと普通に起動して再生します。
 - 準備の失敗は `/run/lss-player.log` に残ります（`could not get ready ahead: …`、`getting the next video ready does not work here: off` など）。
 
-### 設定画面（`settings.html`）
+### 設定画面（`LSS-Settings.exe` / `settings.html`）
 
-動画領域（`LSS_VIDEO`）に入っている `settings.html` をダブルクリックすると、PC のブラウザで設定画面が開きます。下の `config.txt` のすべての項目を、画面で設定できます。ネットワークは使いません。
+動画領域（`LSS_VIDEO`）に入っている設定画面で、下の `config.txt` のすべての項目を設定できます。ネットワークは使いません。
 
-- **使い方:** 「config.txt を開く」で `LSS_VIDEO` の `config.txt` を選び、設定して「保存」します。そのあと Pi を USB 電源につなぎ直すと反映されます。
+- **Windows:** `LSS-Settings.exe` をダブルクリックします。ブラウザらしさのない専用のウィンドウで開き、同じドライブの `config.txt` を自動で読み込みます。設定して「保存」（Ctrl+S）し、Pi を USB 電源につなぎ直すと反映されます。
+  - ウィンドウには枠もアドレスバーもなく、タイトルバー（ドラッグで移動、ダブルクリックで最大化）と最小化・最大化・閉じるボタンを、設定画面の中に描いています。縁をドラッグすると大きさを変えられます。アイコンも LSS のものです。
+  - 保存していない変更があるまま閉じようとすると、保存するかどうかを聞きます。
+  - 「動画で試す」で、ドライブの動画を再生順の一覧から選べます。
+  - 中身は `settings.html` をそのまま表示するアプリです（[`tools/lss-settings`](tools/lss-settings)、C#、.NET Framework 4.8 と WebView2。どちらも Windows 10 / 11 に入っています）。WebView2 のライブラリは exe の中に入れてあり、ファイルは1つです。動かすときに `%LOCALAPPDATA%\LSS\Settings` を作業用に使い、ドライブに書き込むのは、保存するときの `config.txt` だけです。
+  - WebView2 ランタイムがない PC では、ブラウザで `settings.html` を開きます。
+  - 署名のないアプリなので、PC の設定によっては Windows に止められることがあります（Smart App Control など）。そのときは `settings.html` をブラウザで使ってください。
+- **Mac など:** `settings.html` をダブルクリックすると、ブラウザで開きます。「config.txt を開く」で `LSS_VIDEO` の `config.txt` を選び、設定して「保存」します。そのあと Pi を USB 電源につなぎ直すと反映されます。
 - **保存のしかた:** Chrome と Edge では、`config.txt` にそのまま上書き保存します（File System Access API）。Safari や Firefox では、ダウンロードした `config.txt` を `LSS_VIDEO` に上書きコピーします（右上の「⋯」からもダウンロードできます）。
 - **書き換えるのは設定の行だけ:** コメントや空行、知らない行はそのまま残します。ファイルにない項目は、末尾に足します。書き方が正しくない行は「読めなかった行」として知らせ、保存すると正しい書き方に直します。
 - **読み方は `lss-player` と同じ:** 大文字・小文字や空白を区別せず、正しくない行は無視して初期値にします。
@@ -230,7 +237,7 @@ LED を使えなかったときは、`lss-light: LEDs: ...` の行に理由が�
 | --- | --- | --- | --- | --- |
 | 1 | （なし） | FAT | 64MB | ファームウェア、カーネル、`config.txt` |
 | 2 | （なし） | ext4 | 160MB | Linux 本体 |
-| 3 | `LSS_VIDEO` | FAT32 | 3GB | 動画、`config.txt`、`settings.html`、`Readme.txt` |
+| 3 | `LSS_VIDEO` | FAT32 | 3GB | 動画、`config.txt`、`LSS-Settings.exe`、`settings.html`、`Readme.txt` |
 
 イメージ全体は約 3.5GB です。4GB 以上の SD カードに書き込めます。
 
@@ -313,6 +320,7 @@ root のパスワードは `root` です。
 | `board/tt_rpi/Readme.txt` | 動画領域に入る利用者向けの説明 |
 | `board/tt_rpi/video-config.txt` | 動画領域に入る再生設定（`config.txt`）の初期ファイル |
 | `board/tt_rpi/settings.html` | 動画領域に入る設定画面。PC のブラウザで `config.txt` を編集する |
+| `tools/lss-settings/` | 設定画面を専用ウィンドウで開く Windows アプリ（`LSS-Settings.exe`）。ビルドで作り、動画領域に入れる。アイコンは `make-icon.py` で描く |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash` | 起動画面の表示 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage` | USB ストレージモードと再生モードの判定 |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画領域のマウントと、再生の開始 |

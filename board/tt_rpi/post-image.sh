@@ -74,6 +74,18 @@ cp "${CUSTOM_BOARD_DIR}/Readme.txt" \
 cp "${CUSTOM_BOARD_DIR}/settings.html" \
    "${BINARIES_DIR}/settings.html"
 
+# And the Windows app that shows it in a window of its own, if it was
+# built (tools/lss-settings; the build workflow builds it). Without it,
+# the video partition goes without.
+if [ -f "${CUSTOM_BOARD_DIR}/LSS-Settings.exe" ]; then
+	cp "${CUSTOM_BOARD_DIR}/LSS-Settings.exe" \
+	   "${BINARIES_DIR}/LSS-Settings.exe"
+else
+	echo "LSS-Settings.exe not built: not in the video partition"
+	sed '/"LSS-Settings.exe",/d' "${GENIMAGE_CFG}" > "${BUILD_DIR}/genimage-noapp.cfg"
+	GENIMAGE_CFG="${BUILD_DIR}/genimage-noapp.cfg"
+fi
+
 # Include the playback settings in the video partition. Kept in its own
 # folder because rpi-firmware/config.txt goes to the boot partition.
 mkdir -p "${BINARIES_DIR}/lss-video"

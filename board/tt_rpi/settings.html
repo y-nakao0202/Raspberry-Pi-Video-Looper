@@ -3,6 +3,9 @@
   LIVE STAND SYSTEM settings: edits config.txt on the LSS_VIDEO drive.
   Opened from the drive in a PC's browser; it needs no network. Chrome and
   Edge save to config.txt directly; other browsers download it instead.
+  On Windows, LSS-Settings.exe (tools/lss-settings) shows this page in a
+  window of its own: the page then draws the title bar and its buttons,
+  and reads and saves config.txt through the app (class "app").
   It reads config.txt as lss-player does, and rewrites only the settings'
   lines: comments and the rest of the file stay as they are.
 -->
@@ -11,6 +14,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LSS 設定</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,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">
 <style>
 :root {
   --bg: #04060a;
@@ -177,6 +181,87 @@ button { cursor: pointer; }
 }
 .menu button:hover { background: rgba(255, 255, 255, 0.07); }
 .menu small { display: block; color: var(--muted); font-size: 11.5px; }
+
+/* ---------- in the app: the title bar is ours ---------- */
+.winctl { display: none; }
+.app .winctl { display: flex; align-self: flex-start; gap: 2px; margin: -6px -10px 0 6px; }
+.winctl button {
+  width: 42px;
+  height: 32px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: #aab3c5;
+  display: grid;
+  place-items: center;
+  transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+}
+.winctl button:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.winctl button.close:hover { background: #e5484d; color: #fff; box-shadow: 0 0 18px rgba(229, 72, 77, 0.55); }
+.winctl svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.winctl .i-restore { display: none; }
+.app.maximized .winctl .i-max { display: none; }
+.app.maximized .winctl .i-restore { display: block; }
+.app .topbar { -webkit-app-region: drag; app-region: drag; user-select: none; }
+.app .topbar button, .app .topbar .file-state, .app .topbar .menu { -webkit-app-region: no-drag; app-region: no-drag; }
+.app #btnOpen, .app #mDownload { display: none; }
+.only-app { display: none; }
+.app .only-app { display: revert; }
+.app .only-browser { display: none; }
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: rgba(2, 3, 6, 0.6);
+  backdrop-filter: blur(6px);
+}
+.modal[hidden] { display: none; }
+.modal-card {
+  width: min(560px, calc(100vw - 40px));
+  padding: 24px;
+  border-radius: 18px;
+  border: 1px solid var(--line-hi);
+  background: rgba(14, 18, 28, 0.96);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(138, 107, 255, 0.15);
+}
+.modal-card h3 { margin: 0 0 8px; font-size: 16px; }
+.modal-card p { margin: 0 0 20px; color: var(--muted); }
+.modal-btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+
+.vpick {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  z-index: 6;
+  width: 300px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--line-hi);
+  background: rgba(12, 15, 24, 0.97);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+.vpick[hidden] { display: none; }
+.vpick button {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  text-align: left;
+}
+.vpick button:hover { background: rgba(255, 255, 255, 0.07); }
+.vpick button b { font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 500; min-width: 22px; }
+.vpick button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpick .none { padding: 9px 10px; color: var(--muted); }
+.vpick hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
 
 /* ---------- layout ---------- */
 .layout {
@@ -589,8 +674,14 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
     <button class="btn icon" id="btnMore" type="button" aria-label="そのほかの操作">⋯</button>
     <div class="menu" id="menu">
       <button type="button" id="mDownload">config.txt をダウンロード<small>保存できないときは、これを LSS_VIDEO に上書きコピー</small></button>
+      <button type="button" id="mReload" class="only-app">config.txt を読み直す<small>保存していない変更は消えます</small></button>
       <button type="button" id="mDefaults">すべて初期値に戻す<small>保存するまで config.txt は変わりません</small></button>
     </div>
+  </div>
+  <div class="winctl">
+    <button type="button" data-win="minimize" aria-label="最小化"><svg viewBox="0 0 12 12"><path d="M1.5 6h9"/></svg></button>
+    <button type="button" data-win="maximize" aria-label="最大化"><svg class="i-max" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg><svg class="i-restore" viewBox="0 0 12 12"><rect x="1.5" y="3.5" width="7" height="7" rx="1.3"/><path d="M3.5 3.5V2.8c0-.7.6-1.3 1.3-1.3h4.4c.7 0 1.3.6 1.3 1.3v4.4c0 .7-.6 1.3-1.3 1.3h-.7"/></svg></button>
+    <button type="button" data-win="close" class="close" aria-label="閉じる"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
   </div>
 </header>
 
@@ -662,6 +753,7 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
       <button type="button" id="btnDemo" class="on">デモ映像</button>
       <button type="button" id="btnVideo" title="LSS_VIDEO の動画（01_xxx.mp4 など）を選ぶと、合わせ方・回転・LED の色を確かめられます。動画はこのパソコンの中で再生するだけです。">動画で試す</button>
     </div>
+    <div class="vpick" id="vpick" hidden></div>
     <div class="callout" data-tab="ring" style="--hl:var(--ring)"><b>RING</b><span id="ringCall"></span></div>
     <canvas id="ringCanvas" data-tab="ring" aria-label="LED リング"></canvas>
     <div class="screen-wrap">
@@ -693,11 +785,26 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
 </main>
 
 <footer>
-  <span><b>1</b>Pi を PC につなぐ（LSS_VIDEO ドライブが出ます）</span>
-  <span><b>2</b>「config.txt を開く」で LSS_VIDEO の config.txt を選ぶ</span>
-  <span><b>3</b>設定して「保存」</span>
-  <span><b>4</b>Pi を USB 電源につなぎ直すと反映</span>
+  <span class="only-browser"><b>1</b>Pi を PC につなぐ（LSS_VIDEO ドライブが出ます）</span>
+  <span class="only-browser"><b>2</b>「config.txt を開く」で LSS_VIDEO の config.txt を選ぶ</span>
+  <span class="only-browser"><b>3</b>設定して「保存」</span>
+  <span class="only-browser"><b>4</b>Pi を USB 電源につなぎ直すと反映</span>
+  <span class="only-app"><b>1</b>設定する</span>
+  <span class="only-app"><b>2</b>「保存」（Ctrl+S）</span>
+  <span class="only-app"><b>3</b>Pi を USB 電源につなぎ直すと反映</span>
 </footer>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h3 id="modalTitle">保存していない変更があります</h3>
+    <p>閉じる前に config.txt に保存しますか？</p>
+    <div class="modal-btns">
+      <button class="btn" type="button" data-act="cancel">キャンセル</button>
+      <button class="btn" type="button" data-act="discard">保存しないで閉じる</button>
+      <button class="btn primary" type="button" data-act="save">保存して閉じる</button>
+    </div>
+  </div>
+</div>
 
 <template id="editorTpl">
   <div class="strip-editor">
@@ -788,6 +895,11 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+
+/* LSS-Settings.exe: WebView2 messages to and from the app */
+const HOST = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+if (HOST) document.documentElement.classList.add('app');
+function hostSend(msg) { if (HOST) HOST.postMessage(msg); }
 
 /* ================================================================
  * Settings: as config.txt has them, read as lss-player reads them
@@ -982,7 +1094,7 @@ function decode(buf) {
   }
 }
 
-function load(text, label) {
+function load(text, label, quiet) {
   const r = parseConfig(text);
   S = r.st;
   source = text;
@@ -992,7 +1104,7 @@ function load(text, label) {
   refresh();
   if (ignoredLines.length)
     toast('読み込みました。書き方が正しくない行が ' + ignoredLines.length + ' 行あり、その項目は初期値にしています（保存すると直ります）。', 'bad', ignoredLines.join('\n'));
-  else
+  else if (!quiet)
     toast('config.txt を読み込みました。', 'ok');
 }
 
@@ -1023,8 +1135,15 @@ $('#fileInput').addEventListener('change', async e => {
   load(decode(await file.arrayBuffer()), file.name);
 });
 
+let pendingSave = null, closeAfterSave = false;
+
 async function save() {
   const text = serialize(S, source);
+  if (HOST) {
+    pendingSave = text;
+    hostSend({ type: 'save', text });
+    return;
+  }
   if (FSA) {
     try {
       let h = fileHandle;
@@ -1063,8 +1182,20 @@ function download(text) {
   toast('config.txt をダウンロードしました。LSS_VIDEO ドライブの config.txt に上書きコピーしてください。', 'ok');
 }
 
-window.addEventListener('beforeunload', e => {
-  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+if (!HOST)
+  window.addEventListener('beforeunload', e => {
+    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+    e.preventDefault();
+    save();
+  }
+  if (e.key === 'Escape') {
+    $('#vpick').hidden = true;
+    if (!$('#modal').hidden) $('#modal').hidden = true;
+  }
 });
 
 /* ================================================================
@@ -1072,6 +1203,9 @@ window.addEventListener('beforeunload', e => {
  * ================================================================ */
 
 let tab = 'ring';
+let place = '';             // in the app: where config.txt is
+let sentDirty = false;
+let driveVideos = [];
 
 /* Build the two strip editors from the template */
 for (const strip of ['ring', 'tape']) {
@@ -1241,9 +1375,17 @@ function refresh(keep) {
   const fs = $('#fileState');
   fs.classList.toggle('loaded', !!source && !dirty);
   fs.classList.toggle('dirty', dirty);
-  $('#fileName').textContent = source == null
-    ? (dirty ? '新しい設定 ・ まだ保存していません' : 'config.txt を開いてください')
-    : (fileLabel || 'config.txt') + (dirty ? ' ・ 未保存の変更があります' : '');
+  if (HOST)
+    $('#fileName').textContent = (place ? place + ' › ' : '') + 'config.txt' +
+      (source == null ? '（まだありません）' : '') + (dirty ? ' ・ 未保存の変更があります' : '');
+  else
+    $('#fileName').textContent = source == null
+      ? (dirty ? '新しい設定 ・ まだ保存していません' : 'config.txt を開いてください')
+      : (fileLabel || 'config.txt') + (dirty ? ' ・ 未保存の変更があります' : '');
+  if (dirty !== sentDirty) {
+    sentDirty = dirty;
+    hostSend({ type: 'dirty', value: dirty });
+  }
   $('#btnSave').classList.toggle('dirty', dirty);
   const wc = $('#warnChip');
   wc.classList.toggle('show', ignoredLines.length > 0);
@@ -1648,19 +1790,64 @@ function loop(now) {
 
 /* ---- the preview's own video ---- */
 
-$('#btnVideo').addEventListener('click', () => $('#videoInput').click());
+function playVideo(src, name) {
+  if (video.src.startsWith('blob:')) URL.revokeObjectURL(video.src);
+  video.src = src;
+  video.play().then(() => {
+    useVideo = true;
+    $('#sourceChip').textContent = name.toUpperCase();
+    $('#btnVideo').classList.add('on');
+    $('#btnDemo').classList.remove('on');
+  }).catch(() => toast('この動画はここでは再生できませんでした（' + name + '）。', 'bad'));
+}
+
+/* The videos as lss-player plays them: by their leading number */
+function playOrder(names) {
+  return names.filter(n => /^[0-9]/.test(n) && /\.mp4$/i.test(n))
+    .map(n => [parseInt(n, 10), n])
+    .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+    .map(x => x[1]);
+}
+
+function showPicker() {
+  const p = $('#vpick');
+  p.textContent = '';
+  if (driveVideos.length) {
+    driveVideos.forEach((name, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.innerHTML = '<b></b><span></span>';
+      b.querySelector('b').textContent = String(i + 1).padStart(2, '0');
+      b.querySelector('span').textContent = name;
+      b.addEventListener('click', () => { p.hidden = true; playVideo(encodeURIComponent(name), name); });
+      p.appendChild(b);
+    });
+  } else {
+    const d = document.createElement('div');
+    d.className = 'none';
+    d.textContent = 'このドライブに再生する動画（01_xxx.mp4 など）がありません。';
+    p.appendChild(d);
+  }
+  p.appendChild(document.createElement('hr'));
+  const other = document.createElement('button');
+  other.type = 'button';
+  other.innerHTML = '<b>…</b><span>ほかのファイルを選ぶ</span>';
+  other.addEventListener('click', () => { p.hidden = true; $('#videoInput').click(); });
+  p.appendChild(other);
+  p.hidden = false;
+}
+
+$('#btnVideo').addEventListener('click', e => {
+  if (!HOST) { $('#videoInput').click(); return; }
+  e.stopPropagation();
+  if ($('#vpick').hidden) showPicker(); else $('#vpick').hidden = true;
+});
+document.addEventListener('click', e => { if (!e.target.closest('#vpick')) $('#vpick').hidden = true; });
 $('#videoInput').addEventListener('change', e => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
-  if (video.src) URL.revokeObjectURL(video.src);
-  video.src = URL.createObjectURL(file);
-  video.play().then(() => {
-    useVideo = true;
-    $('#sourceChip').textContent = file.name.toUpperCase();
-    $('#btnVideo').classList.add('on');
-    $('#btnDemo').classList.remove('on');
-  }).catch(() => toast('この動画はブラウザでは再生できませんでした。', 'bad'));
+  playVideo(URL.createObjectURL(file), file.name);
 });
 $('#btnDemo').addEventListener('click', () => {
   useVideo = false;
@@ -1669,6 +1856,83 @@ $('#btnDemo').addEventListener('click', () => {
   $('#btnDemo').classList.add('on');
   $('#btnVideo').classList.remove('on');
 });
+
+/* ---- the app: window buttons, title bar, config.txt through it ---- */
+
+function askClose() {
+  if (dirty) { $('#modal').hidden = false; $('#modal [data-act="save"]').focus(); }
+  else hostSend({ type: 'close', force: true });
+}
+
+$$('[data-win]').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.win === 'close') askClose();
+  else hostSend({ type: b.dataset.win });
+}));
+
+$('#modal').addEventListener('click', e => {
+  const act = e.target.closest('[data-act]');
+  if (!act && e.target !== $('#modal')) return;
+  $('#modal').hidden = true;
+  if (!act) return;
+  if (act.dataset.act === 'discard') hostSend({ type: 'close', force: true });
+  if (act.dataset.act === 'save') { closeAfterSave = true; save(); }
+});
+
+$('#mReload').addEventListener('click', () => hostSend({ type: 'ready' }));
+
+if (HOST) {
+  /* Where the WebView2 runtime has no CSS app-region, the title bar
+   * moves the window through the app */
+  const bar = $('.topbar');
+  const inBar = t => !t.closest('button, input, .file-state, .menu, .warn-chip');
+  bar.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 1 && inBar(e.target)) hostSend({ type: 'drag' }); });
+  bar.addEventListener('dblclick', e => { if (inBar(e.target)) hostSend({ type: 'maximize' }); });
+
+  HOST.addEventListener('message', e => {
+    const m = e.data || {};
+    switch (m.type) {
+      case 'hello': {
+        place = m.place || '';
+        driveVideos = playOrder(m.videos || []);
+        document.documentElement.classList.toggle('maximized', !!m.maximized);
+        if (m.error) toast('config.txt を読めませんでした: ' + m.error, 'bad');
+        if (m.config != null) {
+          const bin = atob(m.config), bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          load(decode(bytes.buffer), 'config.txt', true);
+        } else {
+          S = defaults();
+          source = null;
+          ignoredLines = [];
+          dirty = false;
+          refresh();
+          if (!m.error) toast('config.txt がないので、初期値を表示しています。「保存」で作ります。', 'ok');
+        }
+        break;
+      }
+      case 'saved':
+        if (m.ok) {
+          source = pendingSave;
+          ignoredLines = [];
+          dirty = false;
+          refresh();
+          if (closeAfterSave) { hostSend({ type: 'close', force: true }); return; }
+          toast('保存しました。Pi を USB 電源につなぎ直すと反映されます。', 'ok');
+        } else {
+          closeAfterSave = false;
+          toast('保存できませんでした: ' + (m.error || ''), 'bad');
+        }
+        break;
+      case 'state':
+        document.documentElement.classList.toggle('maximized', !!m.maximized);
+        break;
+      case 'confirm-close':
+        askClose();
+        break;
+    }
+  });
+  hostSend({ type: 'ready' });
+}
 
 /* For tests */
 window.LSS = { parseConfig, serialize, defaults, load, get state() { return S; }, get text() { return serialize(S, source); } };

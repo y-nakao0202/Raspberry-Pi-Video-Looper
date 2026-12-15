@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    LSS-Settings.exe: the settings screen (board/tt_rpi/settings.html) in a
+    window of its own on Windows, with no browser around it. It runs from
+    the LSS_VIDEO drive, next to settings.html and config.txt.
+
+    .NET Framework 4.8, which Windows 10 and 11 have, and WebView2 (the
+    Edge engine), which they have too. The WebView2 libraries are inside
+    the exe: it is one file. Builds on Linux as well:
+
+      dotnet build -c Release      ->  bin/Release/net48/LSS-Settings.exe
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>LSS-Settings</AssemblyName>
+    <RootNamespace>Lss</RootNamespace>
+    <ApplicationIcon>lss.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Product>LIVE STAND SYSTEM</Product>
+    <AssemblyTitle>LSS 設定</AssemblyTitle>
+    <Description>LIVE STAND SYSTEM の再生と LED の設定</Description>
+    <Version>1.0.0</Version>
+    <WebView2Version>1.0.4402.50</WebView2Version>
+    <WebView2Dir>$(NuGetPackageRoot)microsoft.web.webview2/$(WebView2Version)/</WebView2Dir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2Version)" />
+  </ItemGroup>
+
+  <!-- Inside the exe: the WebView2 libraries, loaded from there (Program.cs) -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(WebView2Dir)lib/net462/Microsoft.Web.WebView2.Core.dll" LogicalName="lib.Microsoft.Web.WebView2.Core.dll" />
+    <EmbeddedResource Include="$(WebView2Dir)lib/net462/Microsoft.Web.WebView2.WinForms.dll" LogicalName="lib.Microsoft.Web.WebView2.WinForms.dll" />
+    <EmbeddedResource Include="$(WebView2Dir)runtimes/win-x86/native/WebView2Loader.dll" LogicalName="loader.x86.WebView2Loader.dll" />
+    <EmbeddedResource Include="$(WebView2Dir)runtimes/win-x64/native/WebView2Loader.dll" LogicalName="loader.x64.WebView2Loader.dll" />
+    <EmbeddedResource Include="$(WebView2Dir)runtimes/win-arm64/native/WebView2Loader.dll" LogicalName="loader.arm64.WebView2Loader.dll" />
+  </ItemGroup>
+</Project>
