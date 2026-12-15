@@ -69,6 +69,11 @@ __EOF__
 cp "${CUSTOM_BOARD_DIR}/Readme.txt" \
    "${BINARIES_DIR}/Readme.txt"
 
+# Include the settings screen in the video partition: opened in a PC's
+# browser, it edits config.txt
+cp "${CUSTOM_BOARD_DIR}/settings.html" \
+   "${BINARIES_DIR}/settings.html"
+
 # Include the playback settings in the video partition. Kept in its own
 # folder because rpi-firmware/config.txt goes to the boot partition.
 mkdir -p "${BINARIES_DIR}/lss-video"

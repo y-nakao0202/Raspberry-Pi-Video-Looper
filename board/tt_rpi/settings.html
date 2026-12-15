@@ -1,0 +1,1680 @@
+<!DOCTYPE html>
+<!--
+  LIVE STAND SYSTEM settings: edits config.txt on the LSS_VIDEO drive.
+  Opened from the drive in a PC's browser; it needs no network. Chrome and
+  Edge save to config.txt directly; other browsers download it instead.
+  It reads config.txt as lss-player does, and rewrites only the settings'
+  lines: comments and the rest of the file stay as they are.
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LSS 設定</title>
+<style>
+:root {
+  --bg: #04060a;
+  --panel: rgba(14, 18, 28, 0.66);
+  --panel-hi: rgba(255, 255, 255, 0.035);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-hi: rgba(255, 255, 255, 0.16);
+  --text: #e9edf5;
+  --muted: #8790a3;
+  --faint: #545c6e;
+  --ring: #33e1ff;
+  --tape: #ff4bd6;
+  --accent: #8a6bff;
+  --ok: #3ef0a1;
+  --warn: #ffb547;
+  --ring-glow: rgba(51, 225, 255, 0);
+  --tape-glow: rgba(255, 75, 214, 0);
+  --radius: 18px;
+  --font: "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --mono: "SF Mono", "Cascadia Mono", "Consolas", "Menlo", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background:
+    radial-gradient(1400px 900px at 50% -20%, #111a30 0%, rgba(17, 26, 48, 0) 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+body::before {
+  /* A faint grid, fading out from the centre */
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 45%, #000 0%, transparent 70%);
+  mask-image: radial-gradient(ellipse at 50% 45%, #000 0%, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+
+/* The LEDs light the room: big soft glows behind everything */
+.ambient { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+.ambient .glow {
+  position: absolute;
+  left: 50%;
+  width: 900px;
+  height: 620px;
+  transform: translateX(-50%);
+  filter: blur(90px);
+  border-radius: 50%;
+  opacity: 0.9;
+  transition: background 0.2s linear;
+}
+.ambient .g-ring { top: -260px; background: radial-gradient(closest-side, var(--ring-glow), transparent); }
+.ambient .g-tape { bottom: -300px; background: radial-gradient(closest-side, var(--tape-glow), transparent); }
+
+/* ---------- top bar ---------- */
+.topbar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(4, 6, 10, 0.9), rgba(4, 6, 10, 0.55));
+  backdrop-filter: blur(14px);
+}
+.brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+.brand canvas { width: 38px; height: 38px; }
+.brand-title {
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  font-size: 15px;
+  background: linear-gradient(90deg, #fff, #b9c4ff 40%, var(--ring) 70%, var(--tape));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.brand-sub { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; }
+.file-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-hi);
+  color: var(--muted);
+  font-size: 12.5px;
+  max-width: 340px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-state .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.file-state.loaded .dot { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.file-state.dirty .dot { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+.file-state.dirty { color: var(--text); }
+.warn-chip {
+  display: none;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 181, 71, 0.35);
+  background: rgba(255, 181, 71, 0.08);
+  color: var(--warn);
+  font-size: 12.5px;
+}
+.warn-chip.show { display: inline-block; }
+.btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 11px;
+  border: 1px solid var(--line-hi);
+  background: rgba(255, 255, 255, 0.04);
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.2s, transform 0.05s;
+  white-space: nowrap;
+}
+.btn:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.26); }
+.btn:active { transform: translateY(1px); }
+.btn.primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, #5d7bff, #8a6bff 50%, #d15cff);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.btn.primary.dirty { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 0 26px rgba(150, 110, 255, 0.65); animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 0 12px rgba(150, 110, 255, 0.35); } }
+.btn.icon { width: 38px; padding: 0; font-size: 18px; line-height: 1; }
+.menu-wrap { position: relative; }
+.menu {
+  position: absolute;
+  right: 0;
+  top: 46px;
+  min-width: 240px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--line-hi);
+  background: rgba(12, 15, 24, 0.97);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: none;
+  z-index: 10;
+}
+.menu.open { display: block; }
+.menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+}
+.menu button:hover { background: rgba(255, 255, 255, 0.07); }
+.menu small { display: block; color: var(--muted); font-size: 11.5px; }
+
+/* ---------- layout ---------- */
+.layout {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(300px, 340px) minmax(0, 1fr) minmax(340px, 390px);
+  gap: 22px;
+  padding: 22px 24px 18px;
+  min-height: calc(100vh - 67px - 54px);
+}
+.panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 30px 60px rgba(0, 0, 0, 0.35);
+  padding: 18px;
+  align-self: start;
+}
+.panel + .panel { margin-top: 18px; }
+.col > .panel { align-self: stretch; }
+.col { display: flex; flex-direction: column; }
+.section-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 14px; }
+.section-head h2 {
+  margin: 0;
+  font-size: 11.5px;
+  letter-spacing: 0.24em;
+  font-weight: 700;
+  color: #cdd5e6;
+}
+.section-head span { color: var(--muted); font-size: 12px; }
+.field { margin-top: 18px; }
+.field:first-of-type { margin-top: 0; }
+.label { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.label b { font-weight: 600; font-size: 13px; }
+.label .val { font-family: var(--mono); font-size: 13px; color: #fff; font-variant-numeric: tabular-nums; }
+.hint { color: var(--muted); font-size: 12px; margin-top: 7px; }
+
+/* Tiles: the choices of a setting */
+.tiles { display: grid; gap: 8px; }
+.tiles.c2 { grid-template-columns: repeat(2, 1fr); }
+.tiles.c3 { grid-template-columns: repeat(3, 1fr); }
+.tiles.c4 { grid-template-columns: repeat(4, 1fr); }
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 4px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  transition: all 0.15s;
+  text-align: center;
+}
+.tile:hover { color: var(--text); border-color: var(--line-hi); background: rgba(255, 255, 255, 0.05); }
+.tile .t-en { font-size: 10px; letter-spacing: 0.16em; font-weight: 700; }
+.tile .t-ja { font-size: 11.5px; line-height: 1.2; }
+.tile svg { width: 30px; height: 30px; }
+.tile.on {
+  color: #fff;
+  border-color: var(--hl, var(--accent));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--hl, var(--accent)) 22%, transparent), rgba(255, 255, 255, 0.02));
+  box-shadow: 0 0 0 1px var(--hl, var(--accent)) inset, 0 8px 24px color-mix(in srgb, var(--hl, var(--accent)) 25%, transparent);
+}
+.tile.on svg { filter: drop-shadow(0 0 6px var(--hl, var(--accent))); }
+.ico-rainbow { width: 30px; height: 30px; border-radius: 50%; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); -webkit-mask: radial-gradient(circle, transparent 42%, #000 44%); mask: radial-gradient(circle, transparent 42%, #000 44%); }
+.tile:not(.on) .ico-rainbow { opacity: 0.55; }
+
+/* Sliders */
+input[type=range] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  background: transparent;
+  margin: 0;
+}
+input[type=range]:focus { outline: none; }
+input[type=range]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 6px;
+  background: var(--track, linear-gradient(90deg, #232a3b, #3a4460));
+}
+input[type=range]::-moz-range-track { height: 6px; border-radius: 6px; background: var(--track, linear-gradient(90deg, #232a3b, #3a4460)); }
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+  border: 0;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--hl, var(--accent)) 35%, transparent), 0 0 16px var(--hl, var(--accent));
+}
+input[type=range]::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  border: 0;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--hl, var(--accent)) 35%, transparent), 0 0 16px var(--hl, var(--accent));
+}
+.dual { position: relative; height: 22px; }
+.dual .rail { position: absolute; left: 0; right: 0; top: 8px; height: 6px; border-radius: 6px; background: #1d2333; }
+.dual .span { position: absolute; top: 8px; height: 6px; border-radius: 6px; background: var(--hl); box-shadow: 0 0 12px var(--hl); }
+.dual input { position: absolute; inset: 0; pointer-events: none; }
+.dual input::-webkit-slider-runnable-track { background: transparent; }
+.dual input::-moz-range-track { background: transparent; }
+.dual input::-webkit-slider-thumb { pointer-events: auto; }
+.dual input::-moz-range-thumb { pointer-events: auto; }
+.rgb-row { display: grid; grid-template-columns: 14px 1fr 38px; align-items: center; gap: 10px; margin-top: 4px; }
+.rgb-row i { font-style: normal; font-size: 11px; font-weight: 700; color: var(--muted); }
+.rgb-row .val { font-family: var(--mono); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.link { border: 0; background: none; color: var(--muted); font-size: 12px; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { color: var(--text); }
+
+/* Colour */
+.color-row { display: flex; gap: 12px; align-items: center; }
+input[type=color] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 54px;
+  height: 54px;
+  border: 0;
+  padding: 0;
+  border-radius: 14px;
+  background: none;
+  cursor: pointer;
+  flex: none;
+}
+input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type=color]::-webkit-color-swatch { border: 0; border-radius: 14px; box-shadow: 0 0 22px var(--swatch, transparent); }
+input[type=color]::-moz-color-swatch { border: 0; border-radius: 14px; }
+.hex {
+  width: 110px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-hi);
+  background: rgba(0, 0, 0, 0.3);
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.hex:focus { outline: none; border-color: var(--hl); }
+.presets { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.presets button {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--c);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--c) 45%, transparent);
+}
+.presets button:hover { transform: scale(1.12); }
+
+/* Steppers, selects */
+.stepper { display: flex; align-items: center; gap: 6px; }
+.stepper button { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line-hi); background: rgba(255, 255, 255, 0.04); font-size: 17px; }
+.stepper button:hover { background: rgba(255, 255, 255, 0.09); }
+.stepper input {
+  width: 76px;
+  height: 34px;
+  text-align: center;
+  border-radius: 10px;
+  border: 1px solid var(--line-hi);
+  background: rgba(0, 0, 0, 0.3);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.stepper input:focus { outline: none; border-color: var(--hl, var(--accent)); }
+.orders { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.orders button {
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.orders button.on { color: #fff; border-color: var(--hl); box-shadow: 0 0 0 1px var(--hl) inset, 0 0 14px color-mix(in srgb, var(--hl) 35%, transparent); }
+
+/* Tabs: ring / tape */
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 18px; }
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  text-align: left;
+}
+.tab .sw { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 2px solid currentColor; opacity: 0.7; }
+.tab b { display: block; font-size: 11px; letter-spacing: 0.2em; }
+.tab small { font-size: 11.5px; }
+.tab.on { color: #fff; border-color: var(--hl); background: color-mix(in srgb, var(--hl) 12%, transparent); box-shadow: 0 0 0 1px var(--hl) inset, 0 10px 30px color-mix(in srgb, var(--hl) 22%, transparent); }
+.tab.on .sw { opacity: 1; box-shadow: 0 0 12px var(--hl); }
+.strip-editor { display: none; }
+.strip-editor.on { display: block; }
+.when { display: none; }
+.when.on { display: block; }
+
+/* Current gauge */
+.gauge { position: relative; height: 10px; border-radius: 10px; background: #161b28; overflow: hidden; margin-top: 10px; }
+.gauge .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 10px; background: linear-gradient(90deg, var(--ok), #c8f55a, var(--warn)); transition: width 0.15s linear; }
+.gauge-read { display: flex; justify-content: space-between; margin-top: 7px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gauge-read b { color: var(--text); font-family: var(--mono); font-weight: 500; }
+.gauge-read .limited { color: var(--warn); }
+
+/* ---------- the stage: the stand as it lights ---------- */
+.stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 560px;
+}
+.callout { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 0.2em; color: var(--muted); cursor: pointer; user-select: none; }
+.callout b { color: var(--hl); font-weight: 700; }
+.callout span { letter-spacing: 0.04em; }
+.callout:hover { color: var(--text); }
+#ringCanvas { width: 230px; height: 230px; cursor: pointer; }
+#tapeCanvas { width: clamp(280px, 30vw, 470px); height: 48px; cursor: pointer; }
+.screen-wrap { position: relative; display: flex; align-items: center; gap: 14px; }
+.screen {
+  position: relative;
+  height: clamp(340px, calc(100vh - 440px), 980px);
+  aspect-ratio: 440 / 1920;
+  border-radius: 12px;
+  padding: 7px;
+  background: linear-gradient(160deg, #1b2130, #0a0d14 40%, #10141e);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 40px 80px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.screen canvas { display: block; width: 100%; height: 100%; border-radius: 6px; background: #000; }
+.screen::after {
+  /* the glass */
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 6px;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0) 28%, rgba(255, 255, 255, 0) 70%, rgba(255, 255, 255, 0.04));
+  pointer-events: none;
+}
+.bands { position: absolute; inset: 7px; z-index: 2; }
+.band {
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  border: 1.5px solid var(--hl);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--hl) 10%, transparent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--hl) 40%, transparent);
+  cursor: grab;
+  touch-action: none;
+}
+.band.ring { --hl: var(--ring); }
+.band.tape { --hl: var(--tape); }
+.band.off { display: none; }
+.band .h {
+  position: absolute;
+  left: 50%;
+  width: 34px;
+  height: 10px;
+  margin-left: -17px;
+  border-radius: 6px;
+  background: var(--hl);
+  box-shadow: 0 0 10px var(--hl);
+  cursor: ns-resize;
+}
+.band .h.top { top: -6px; }
+.band .h.bot { bottom: -6px; }
+.band .tag {
+  position: absolute;
+  top: 50%;
+  white-space: nowrap;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--hl);
+  font-weight: 700;
+  pointer-events: none;
+}
+.band.ring .tag { right: calc(100% + 12px); text-align: right; }
+.band.tape .tag { left: calc(100% + 12px); }
+.band .tag span { display: block; font-family: var(--mono); letter-spacing: 0.02em; color: #fff; font-weight: 500; }
+.screen-label { position: absolute; bottom: -24px; left: 50%; transform: translateX(-50%); font-size: 10.5px; letter-spacing: 0.2em; color: var(--faint); white-space: nowrap; }
+.source-chip {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #cfd6e6;
+  white-space: nowrap;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.preview-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(10, 13, 20, 0.7);
+  backdrop-filter: blur(10px);
+}
+.preview-bar .pv-ico { width: 18px; height: 18px; margin: 0 4px 0 8px; color: var(--muted); }
+.preview-bar button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.preview-bar button:hover { color: var(--text); }
+.preview-bar button.on { background: rgba(255, 255, 255, 0.1); color: #fff; }
+
+/* ---------- footer, toast ---------- */
+footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  justify-content: center;
+  padding: 14px 24px 22px;
+  color: var(--muted);
+  font-size: 12px;
+}
+footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var(--mono); }
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 20;
+  transform: translate(-50%, 30px);
+  opacity: 0;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 13px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line-hi);
+  background: rgba(14, 18, 28, 0.96);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+  transition: all 0.25s;
+  pointer-events: none;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.ok { border-color: rgba(62, 240, 161, 0.45); }
+.toast.bad { border-color: rgba(255, 92, 92, 0.55); }
+.toast pre { margin: 8px 0 0; font-family: var(--mono); font-size: 12px; color: var(--warn); white-space: pre-wrap; }
+
+@media (max-width: 1180px) {
+  .layout { grid-template-columns: 1fr 1fr; }
+  .stage { grid-column: 1 / -1; order: -1; }
+  .screen { height: 560px; }
+}
+@media (max-width: 760px) {
+  .layout { grid-template-columns: 1fr; padding: 14px; }
+  .topbar { flex-wrap: wrap; }
+  .brand { width: 100%; }
+  .band .tag { display: none; }
+  .preview-bar { position: static; align-self: center; }
+}
+</style>
+</head>
+<body>
+<div class="ambient" aria-hidden="true"><div class="glow g-ring"></div><div class="glow g-tape"></div></div>
+
+<header class="topbar">
+  <div class="brand">
+    <canvas id="logo" width="76" height="76" aria-hidden="true"></canvas>
+    <div>
+      <div class="brand-title">LIVE STAND SYSTEM</div>
+      <div class="brand-sub">再生と LED の設定</div>
+    </div>
+  </div>
+  <button class="warn-chip" id="warnChip" type="button"></button>
+  <div class="file-state" id="fileState" title=""><span class="dot"></span><span id="fileName">config.txt を開いてください</span></div>
+  <button class="btn" id="btnOpen" type="button">config.txt を開く</button>
+  <button class="btn primary" id="btnSave" type="button">保存</button>
+  <div class="menu-wrap">
+    <button class="btn icon" id="btnMore" type="button" aria-label="そのほかの操作">⋯</button>
+    <div class="menu" id="menu">
+      <button type="button" id="mDownload">config.txt をダウンロード<small>保存できないときは、これを LSS_VIDEO に上書きコピー</small></button>
+      <button type="button" id="mDefaults">すべて初期値に戻す<small>保存するまで config.txt は変わりません</small></button>
+    </div>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ===== left: playback, power, preview ===== -->
+  <div class="col">
+    <section class="panel">
+      <div class="section-head"><h2>PLAYBACK</h2><span>再生</span></div>
+
+      <div class="field">
+        <div class="label"><b>画面への合わせ方</b></div>
+        <div class="tiles c3" data-bind="fit">
+          <button class="tile" type="button" data-v="stretch">
+            <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="2" width="12" height="26" rx="2"/><rect x="11.5" y="4.5" width="7" height="21" rx="1" fill="currentColor" opacity=".35" stroke="none"/><path d="M15 9v12M13 11l2-2 2 2M13 19l2 2 2-2"/></svg>
+            <span class="t-en">STRETCH</span><span class="t-ja">引き伸ばす</span>
+          </button>
+          <button class="tile" type="button" data-v="fill">
+            <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="2" width="12" height="26" rx="2"/><rect x="3" y="7" width="24" height="16" rx="1.5" stroke-dasharray="2 2" opacity=".6"/><rect x="11.5" y="7" width="7" height="16" fill="currentColor" opacity=".35" stroke="none"/></svg>
+            <span class="t-en">FILL</span><span class="t-ja">画面を埋める</span>
+          </button>
+          <button class="tile" type="button" data-v="letterbox">
+            <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="2" width="12" height="26" rx="2"/><rect x="11" y="12" width="8" height="6" rx=".8" fill="currentColor" opacity=".45" stroke="none"/></svg>
+            <span class="t-en">LETTERBOX</span><span class="t-ja">全体を表示</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label"><b>動画の回転</b><span class="hint" style="margin:0">時計回り</span></div>
+        <div class="tiles c4" data-bind="rotate">
+          <button class="tile" type="button" data-v="0"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><g transform="rotate(0 15 15)"><rect x="10" y="4" width="10" height="22" rx="2"/><path d="M12.5 11l2.5-3 2.5 3" stroke-width="2"/></g></svg><span class="t-en">0°</span></button>
+          <button class="tile" type="button" data-v="90"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><g transform="rotate(90 15 15)"><rect x="10" y="4" width="10" height="22" rx="2"/><path d="M12.5 11l2.5-3 2.5 3" stroke-width="2"/></g></svg><span class="t-en">90°</span></button>
+          <button class="tile" type="button" data-v="180"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><g transform="rotate(180 15 15)"><rect x="10" y="4" width="10" height="22" rx="2"/><path d="M12.5 11l2.5-3 2.5 3" stroke-width="2"/></g></svg><span class="t-en">180°</span></button>
+          <button class="tile" type="button" data-v="270"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><g transform="rotate(270 15 15)"><rect x="10" y="4" width="10" height="22" rx="2"/><path d="M12.5 11l2.5-3 2.5 3" stroke-width="2"/></g></svg><span class="t-en">270°</span></button>
+        </div>
+        <div class="hint">横長（1920×440）で作った動画は 90° か 270°</div>
+      </div>
+
+      <div class="field">
+        <div class="label"><b>再生の順番</b></div>
+        <div class="tiles c2" data-bind="order">
+          <button class="tile" type="button" data-v="number">
+            <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="9" width="8" height="12" rx="1.5"/><rect x="11" y="9" width="8" height="12" rx="1.5"/><rect x="20" y="9" width="8" height="12" rx="1.5"/><text x="6" y="18" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace">1</text><text x="15" y="18" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace">2</text><text x="24" y="18" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="monospace">3</text></svg>
+            <span class="t-en">NUMBER</span><span class="t-ja">番号順</span>
+          </button>
+          <button class="tile" type="button" data-v="random">
+            <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 9h5c5 0 7 12 12 12h5M4 21h5c2.2 0 3.8-2.3 5.2-5M16 11.2C17.3 10 18.8 9 21 9h5"/><path d="M23 6l3 3-3 3M23 18l3 3-3 3"/></svg>
+            <span class="t-en">RANDOM</span><span class="t-ja">ランダム</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head"><h2>POWER</h2><span>LED 全体の電流</span></div>
+      <div class="label"><b>電流の上限</b><span class="val"><output data-show="limit"></output> mA</span></div>
+      <input type="range" min="100" max="2400" step="50" data-bind="limit" style="--hl:var(--ok)">
+      <div class="gauge"><div class="fill" id="gaugeFill"></div></div>
+      <div class="gauge-read"><span>いまの推定 <b id="maNow">0</b> mA</span><span id="maNote"></span></div>
+      <div class="hint">超えそうになると、リングとテープを同じ割合で暗くします。電源アダプターの容量から Pi とディスプレイの分を引いた値以下に。</div>
+    </section>
+
+  </div>
+
+  <!-- ===== centre: the stand ===== -->
+  <section class="stage" aria-label="プレビュー">
+    <div class="preview-bar" title="プレビューの映像">
+      <svg class="pv-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 10s3-6 8.5-6 8.5 6 8.5 6-3 6-8.5 6-8.5-6-8.5-6z"/><circle cx="10" cy="10" r="2.6"/></svg>
+      <button type="button" id="btnDemo" class="on">デモ映像</button>
+      <button type="button" id="btnVideo" title="LSS_VIDEO の動画（01_xxx.mp4 など）を選ぶと、合わせ方・回転・LED の色を確かめられます。動画はこのパソコンの中で再生するだけです。">動画で試す</button>
+    </div>
+    <div class="callout" data-tab="ring" style="--hl:var(--ring)"><b>RING</b><span id="ringCall"></span></div>
+    <canvas id="ringCanvas" data-tab="ring" aria-label="LED リング"></canvas>
+    <div class="screen-wrap">
+      <div class="screen" id="screen">
+        <canvas id="screenCanvas" width="220" height="960"></canvas>
+        <div class="bands" id="bands">
+          <div class="band ring" data-strip="ring"><div class="h top" data-edge="0"></div><div class="h bot" data-edge="1"></div><div class="tag">RING<span></span></div></div>
+          <div class="band tape" data-strip="tape"><div class="h top" data-edge="0"></div><div class="h bot" data-edge="1"></div><div class="tag">TAPE<span></span></div></div>
+        </div>
+        <div class="source-chip" id="sourceChip">DEMO</div>
+        <div class="screen-label">DISPLAY 440 × 1920</div>
+      </div>
+    </div>
+    <canvas id="tapeCanvas" data-tab="tape" aria-label="LED テープ"></canvas>
+    <div class="callout" data-tab="tape" style="--hl:var(--tape)"><b>TAPE</b><span id="tapeCall"></span></div>
+  </section>
+
+  <!-- ===== right: the LEDs ===== -->
+  <div class="col">
+    <section class="panel">
+      <div class="section-head"><h2>LIGHTS</h2><span>LED リングと LED テープ</span></div>
+      <div class="tabs">
+        <button class="tab" type="button" data-tab="ring" style="--hl:var(--ring);color:var(--ring)"><span class="sw"></span><span><b>RING</b><small>リング（GPIO18）</small></span></button>
+        <button class="tab" type="button" data-tab="tape" style="--hl:var(--tape);color:var(--tape)"><span class="sw"></span><span><b>TAPE</b><small>テープ（GPIO13）</small></span></button>
+      </div>
+      <div id="editors"></div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <span><b>1</b>Pi を PC につなぐ（LSS_VIDEO ドライブが出ます）</span>
+  <span><b>2</b>「config.txt を開く」で LSS_VIDEO の config.txt を選ぶ</span>
+  <span><b>3</b>設定して「保存」</span>
+  <span><b>4</b>Pi を USB 電源につなぎ直すと反映</span>
+</footer>
+
+<template id="editorTpl">
+  <div class="strip-editor">
+    <div class="field">
+      <div class="label"><b>光らせ方</b></div>
+      <div class="tiles c4" data-bind="S.mode">
+        <button class="tile" type="button" data-v="video">
+          <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="7" width="22" height="16" rx="3"/><path d="M13 11.5v7l6-3.5z" fill="currentColor" stroke="none"/></svg>
+          <span class="t-en">VIDEO</span><span class="t-ja">動画にリンク</span>
+        </button>
+        <button class="tile" type="button" data-v="rainbow">
+          <span class="ico-rainbow"></span>
+          <span class="t-en">RAINBOW</span><span class="t-ja">虹色</span>
+        </button>
+        <button class="tile" type="button" data-v="color">
+          <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="15" cy="15" r="10"/><circle cx="15" cy="15" r="6" fill="currentColor" opacity=".55" stroke="none"/></svg>
+          <span class="t-en">COLOR</span><span class="t-ja">指定色</span>
+        </button>
+        <button class="tile" type="button" data-v="off">
+          <svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M15 5v9"/><path d="M9.3 8.8a9 9 0 1 0 11.4 0"/></svg>
+          <span class="t-en">OFF</span><span class="t-ja">消灯</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="field when" data-when="video">
+      <div class="label"><b>色を取る範囲</b><span class="val">上から <output data-show="S.area.0"></output>〜<output data-show="S.area.1"></output> %</span></div>
+      <div class="dual"><div class="rail"></div><div class="span"></div>
+        <input type="range" min="0" max="100" step="1" data-bind="S.area.0" aria-label="範囲の上端">
+        <input type="range" min="0" max="100" step="1" data-bind="S.area.1" aria-label="範囲の下端">
+      </div>
+      <div class="hint">画面のこの範囲の平均の色で光ります。画面の上の帯をドラッグしても変えられます。</div>
+    </div>
+
+    <div class="field when" data-when="rainbow">
+      <div class="hint" style="margin:0">動画に関係なく、虹色がくるくる回りながら色を変えます（5秒で1周）。</div>
+    </div>
+
+    <div class="field when" data-when="color">
+      <div class="label"><b>色</b></div>
+      <div class="color-row">
+        <input type="color" data-color aria-label="色">
+        <input type="text" class="hex" data-hex maxlength="7" spellcheck="false" aria-label="色コード">
+      </div>
+      <div class="presets" data-presets></div>
+      <div class="hint">暗くしたいときは、色ではなく明るさで調整してください。</div>
+    </div>
+
+    <div class="field when" data-when="lit">
+      <div class="label"><b>明るさ</b><span class="val"><output data-show="S.bright"></output> %</span></div>
+      <input type="range" min="1" max="100" step="1" data-bind="S.bright" style="--track:linear-gradient(90deg,#111,#fff)">
+    </div>
+
+    <div class="field when" data-when="lit">
+      <div class="label"><b>色味</b><button class="link" type="button" data-balreset>100 に戻す</button></div>
+      <div class="rgb-row"><i>R</i><input type="range" min="0" max="100" step="1" data-bind="S.bal.0" style="--track:linear-gradient(90deg,#1a0505,#ff3030);--hl:#ff3030"><span class="val"><output data-show="S.bal.0"></output></span></div>
+      <div class="rgb-row"><i>G</i><input type="range" min="0" max="100" step="1" data-bind="S.bal.1" style="--track:linear-gradient(90deg,#051a08,#30ff5a);--hl:#30ff5a"><span class="val"><output data-show="S.bal.1"></output></span></div>
+      <div class="rgb-row"><i>B</i><input type="range" min="0" max="100" step="1" data-bind="S.bal.2" style="--track:linear-gradient(90deg,#05081a,#3a6bff);--hl:#3a6bff"><span class="val"><output data-show="S.bal.2"></output></span></div>
+      <div class="hint">リングとテープの色味をそろえるとき、強すぎる色を下げます。両方を白（#FFFFFF）にして見比べると合わせやすくなります。</div>
+    </div>
+
+    <div class="field">
+      <div class="label"><b>LED の数</b><span class="hint" style="margin:0">つながないときは 0</span></div>
+      <div class="stepper">
+        <button type="button" data-step="-1" aria-label="減らす">−</button>
+        <input type="number" min="0" max="300" step="1" data-bind="S.leds" inputmode="numeric">
+        <button type="button" data-step="1" aria-label="増やす">＋</button>
+      </div>
+    </div>
+
+    <div class="field" data-only="tape">
+      <div class="label"><b>色の並び</b><span class="hint" style="margin:0">赤が緑や青で出るときに変える</span></div>
+      <div class="orders" data-bind="S.order">
+        <button type="button" data-v="grb">grb</button><button type="button" data-v="rgb">rgb</button><button type="button" data-v="brg">brg</button>
+        <button type="button" data-v="bgr">bgr</button><button type="button" data-v="gbr">gbr</button><button type="button" data-v="rbg">rbg</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<input type="file" id="fileInput" accept=".txt,text/plain" hidden>
+<input type="file" id="videoInput" accept="video/*" hidden>
+<video id="video" muted loop playsinline hidden></video>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+
+/* ================================================================
+ * Settings: as config.txt has them, read as lss-player reads them
+ * ================================================================ */
+
+const KEYS = [
+  'fit', 'rotate', 'order',
+  'light_ring_color', 'light_ring_brightness', 'light_ring_balance',
+  'light_ring_area', 'light_ring_leds',
+  'light_tape_color', 'light_tape_brightness', 'light_tape_balance',
+  'light_tape_area', 'light_tape_leds', 'light_tape_order',
+  'light_limit',
+];
+const ORDERS = ['grb', 'rgb', 'brg', 'bgr', 'gbr', 'rbg'];
+const PRESETS = [
+  ['FFFFFF', '白'], ['FF0000', '赤'], ['00FF00', '緑'], ['0000FF', '青'],
+  ['FF8000', 'オレンジ'], ['FFFF00', '黄'], ['FF00FF', '紫'], ['00FFFF', '水色'],
+];
+
+function defaults() {
+  return {
+    fit: 'stretch', rotate: 0, order: 'number', limit: 1000,
+    ring: { mode: 'video', hex: 'FFFFFF', bright: 100, bal: [100, 100, 100], area: [0, 50], leds: 40, order: 'grb' },
+    tape: { mode: 'video', hex: 'FFFFFF', bright: 100, bal: [100, 100, 100], area: [50, 100], leds: 56, order: 'grb' },
+  };
+}
+
+/* in_range of lss-player: digits only, at most 4 of them */
+function inRange(v, min, max) {
+  return /^[0-9]{1,4}$/.test(v) && +v >= min && +v <= max;
+}
+
+/* One line, as lss-player sees it: no CR, spaces or tabs, ASCII in lower
+ * case, no BOM, a colour code's # kept, no comment */
+function normalise(raw) {
+  let line = raw.replace(/[\r \t]/g, '').replace(/[A-Z]/g, c => c.toLowerCase()).replace(/^﻿/, '');
+  if (/^light_(ring|tape)_color=#/.test(line)) line = line.replace('=#', '=');
+  return line.split('#')[0];
+}
+
+/* Applies key=val to st. False if lss-player would ignore the line. */
+function applySetting(st, key, val) {
+  if (val === null) return false;
+  switch (key) {
+    case 'fit': if (['stretch', 'fill', 'letterbox'].includes(val)) { st.fit = val; return true; } return false;
+    case 'rotate': if (['0', '90', '180', '270'].includes(val)) { st.rotate = +val; return true; } return false;
+    case 'order': if (val === 'number' || val === 'random') { st.order = val; return true; } return false;
+    case 'light_limit': if (inRange(val, 100, 2400)) { st.limit = +val; return true; } return false;
+  }
+  const m = key.match(/^light_(ring|tape)_(color|brightness|balance|area|leds|order)$/);
+  if (!m) return false;
+  const s = st[m[1]];
+  switch (m[2]) {
+    case 'color':
+      if (val === 'video' || val === 'rainbow' || val === 'off') { s.mode = val; return true; }
+      if (/^[0-9a-f]{6}$/.test(val)) { s.mode = 'color'; s.hex = val.toUpperCase(); return true; }
+      return false;
+    case 'brightness': if (inRange(val, 1, 100)) { s.bright = +val; return true; } return false;
+    case 'leds': if (inRange(val, 0, 300)) { s.leds = +val; return true; } return false;
+    case 'balance': {
+      const p = val.split(',');
+      if (p.length === 3 && p.every(x => inRange(x, 0, 100))) { s.bal = p.map(Number); return true; }
+      return false;
+    }
+    case 'area': {
+      const i = val.indexOf('-');
+      if (i < 0) return false;
+      const a = val.slice(0, i), b = val.slice(i + 1);
+      if (inRange(a, 0, 99) && inRange(b, 1, 100) && +a < +b) { s.area = [+a, +b]; return true; }
+      return false;
+    }
+    case 'order':
+      if (m[1] === 'tape' && ORDERS.includes(val)) { s.order = val; return true; }
+      return false;
+  }
+  return false;
+}
+
+function parseConfig(text) {
+  const st = defaults(), ignored = [];
+  for (const raw of text.split('\n')) {
+    const line = normalise(raw);
+    if (!line) continue;
+    const eq = line.indexOf('=');
+    const key = eq < 0 ? line : line.slice(0, eq);
+    if (!applySetting(st, key, eq < 0 ? null : line.slice(eq + 1)))
+      ignored.push(raw.replace(/\r$/, '').trim());
+  }
+  return { st, ignored };
+}
+
+function valueOf(key, st) {
+  switch (key) {
+    case 'fit': return st.fit;
+    case 'rotate': return String(st.rotate);
+    case 'order': return st.order;
+    case 'light_limit': return String(st.limit);
+  }
+  const [, strip, what] = key.match(/^light_(ring|tape)_(.*)$/);
+  const s = st[strip];
+  switch (what) {
+    case 'color': return s.mode === 'color' ? '#' + s.hex : s.mode;
+    case 'brightness': return String(s.bright);
+    case 'balance': return s.bal.join(',');
+    case 'area': return s.area[0] + '-' + s.area[1];
+    case 'leds': return String(s.leds);
+    case 'order': return s.order;
+  }
+}
+
+/* The comment after a setting, with the space before it, if any */
+function trailingComment(body, key) {
+  const eq = body.indexOf('=');
+  if (eq < 0) return '';
+  let j = eq + 1;
+  while (j < body.length && (body[j] === ' ' || body[j] === '\t')) j++;
+  if (/_color$/.test(key) && body[j] === '#') j++;
+  const h = body.indexOf('#', j);
+  if (h < 0) return '';
+  let k = h;
+  while (k > j && (body[k - 1] === ' ' || body[k - 1] === '\t')) k--;
+  return (body.slice(k, h) || '   ') + body.slice(h).replace(/[ \t]+$/, '');
+}
+
+/* config.txt with st in it. Only the settings' lines change: comments,
+ * blank lines and lines it does not know stay as they were. Settings the
+ * file does not have are added at the end. */
+function serialize(st, source) {
+  if (source == null) return template(st);
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const done = new Set();
+  const out = source.split('\n').map(raw => {
+    const cr = raw.endsWith('\r');
+    const body = cr ? raw.slice(0, -1) : raw;
+    const line = normalise(body);
+    const eq = line.indexOf('=');
+    if (eq < 0) return raw;
+    const key = line.slice(0, eq);
+    if (!KEYS.includes(key)) return raw;
+    done.add(key);
+    const bom = body.startsWith('﻿') ? '﻿' : '';
+    return bom + key + '=' + valueOf(key, st) + trailingComment(body, key) + (cr ? '\r' : '');
+  });
+  let text = out.join('\n');
+  const missing = KEYS.filter(k => !done.has(k));
+  if (missing.length) {
+    if (text && !text.endsWith('\n')) text += eol;
+    text += eol + '# 設定画面（settings.html）で追加' + eol +
+            missing.map(k => k + '=' + valueOf(k, st)).join(eol) + eol;
+  }
+  return text;
+}
+
+function template(st) {
+  const v = k => k + '=' + valueOf(k, st);
+  return [
+    '# LIVE STAND SYSTEM 再生設定（settings.html で作成）',
+    '#',
+    '# 「#」から行末まではコメントで、再生には影響しません。',
+    '# 設定を変えたら保存し、USB電源につなぎ直すと反映されます。',
+    '', '',
+    '# 画面への合わせ方（stretch / fill / letterbox）', v('fit'), '',
+    '# 動画の回転（0 / 90 / 180 / 270、時計回り）', v('rotate'), '',
+    '# 再生の順番（number / random）', v('order'), '', '',
+    '# LEDリング（GPIO18）',
+    v('light_ring_color'), v('light_ring_brightness'), v('light_ring_balance'),
+    v('light_ring_area'), v('light_ring_leds'), '', '',
+    '# LEDテープ（GPIO13）',
+    v('light_tape_color'), v('light_tape_brightness'), v('light_tape_balance'),
+    v('light_tape_area'), v('light_tape_leds'), v('light_tape_order'), '', '',
+    '# LED全体の電流の上限（mA）', v('light_limit'), '',
+  ].join('\r\n');
+}
+
+/* ================================================================
+ * State and file
+ * ================================================================ */
+
+let S = defaults();
+let source = null;          // config.txt as read, or null
+let fileHandle = null;      // File System Access handle, Chrome/Edge
+let fileLabel = '';
+let dirty = false;
+let ignoredLines = [];
+const FSA = 'showOpenFilePicker' in window;
+
+function decode(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (e) {
+    try { return new TextDecoder('shift_jis').decode(buf); }
+    catch (e2) { return new TextDecoder('utf-8').decode(buf); }
+  }
+}
+
+function load(text, label) {
+  const r = parseConfig(text);
+  S = r.st;
+  source = text;
+  ignoredLines = r.ignored;
+  fileLabel = label;
+  dirty = false;
+  refresh();
+  if (ignoredLines.length)
+    toast('読み込みました。書き方が正しくない行が ' + ignoredLines.length + ' 行あり、その項目は初期値にしています（保存すると直ります）。', 'bad', ignoredLines.join('\n'));
+  else
+    toast('config.txt を読み込みました。', 'ok');
+}
+
+async function openConfig() {
+  if (FSA) {
+    try {
+      const [h] = await window.showOpenFilePicker({
+        types: [{ description: '設定ファイル', accept: { 'text/plain': ['.txt'] } }],
+        multiple: false,
+      });
+      const file = await h.getFile();
+      fileHandle = h;
+      load(decode(await file.arrayBuffer()), file.name);
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      /* Not allowed here (a frame, an old browser): the file input */
+    }
+  }
+  $('#fileInput').click();
+}
+
+$('#fileInput').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  fileHandle = null;
+  load(decode(await file.arrayBuffer()), file.name);
+});
+
+async function save() {
+  const text = serialize(S, source);
+  if (FSA) {
+    try {
+      let h = fileHandle;
+      if (!h) {
+        h = await window.showSaveFilePicker({
+          suggestedName: 'config.txt',
+          types: [{ description: '設定ファイル', accept: { 'text/plain': ['.txt'] } }],
+        });
+      }
+      const w = await h.createWritable();
+      await w.write(new Blob([text], { type: 'text/plain' }));
+      await w.close();
+      fileHandle = h;
+      source = text;
+      fileLabel = h.name || 'config.txt';
+      ignoredLines = [];
+      dirty = false;
+      refresh();
+      toast('保存しました。Pi を USB 電源につなぎ直すと反映されます。', 'ok');
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      /* Fall back to a download */
+    }
+  }
+  download(text);
+}
+
+function download(text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text || serialize(S, source)], { type: 'text/plain' }));
+  a.download = 'config.txt';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast('config.txt をダウンロードしました。LSS_VIDEO ドライブの config.txt に上書きコピーしてください。', 'ok');
+}
+
+window.addEventListener('beforeunload', e => {
+  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+
+/* ================================================================
+ * Controls
+ * ================================================================ */
+
+let tab = 'ring';
+
+/* Build the two strip editors from the template */
+for (const strip of ['ring', 'tape']) {
+  const node = $('#editorTpl').content.firstElementChild.cloneNode(true);
+  node.dataset.strip = strip;
+  node.style.setProperty('--hl', strip === 'ring' ? 'var(--ring)' : 'var(--tape)');
+  $$('[data-bind],[data-show]', node).forEach(el => {
+    for (const a of ['bind', 'show'])
+      if (el.dataset[a]) el.dataset[a] = el.dataset[a].replace(/^S\./, strip + '.');
+  });
+  $$('[data-only]', node).forEach(el => { if (el.dataset.only !== strip) el.remove(); });
+  const pre = $('[data-presets]', node);
+  for (const [hex, name] of PRESETS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = name + '  #' + hex;
+    b.style.setProperty('--c', '#' + hex);
+    b.dataset.preset = hex;
+    pre.appendChild(b);
+  }
+  $('#editors').appendChild(node);
+}
+
+function getPath(path) {
+  return path.split('.').reduce((o, k) => o[k], S);
+}
+function setPath(path, v) {
+  const ks = path.split('.');
+  const last = ks.pop();
+  ks.reduce((o, k) => o[k], S)[last] = v;
+}
+
+function change(path, v) {
+  /* Keep each area at least 1 % high */
+  const m = path.match(/^(ring|tape)\.area\.([01])$/);
+  if (m) {
+    const a = S[m[1]].area;
+    v = Math.max(0, Math.min(100, Math.round(v)));
+    if (m[2] === '0') a[0] = Math.min(v, a[1] - 1);
+    else a[1] = Math.max(v, a[0] + 1);
+  } else {
+    setPath(path, v);
+  }
+  dirty = true;
+  refresh();
+}
+
+/* Tiles and order buttons */
+$$('[data-bind]').forEach(group => {
+  if (group.tagName === 'INPUT') return;
+  group.addEventListener('click', e => {
+    const b = e.target.closest('[data-v]');
+    if (!b) return;
+    const path = group.dataset.bind;
+    change(path, path === 'rotate' ? +b.dataset.v : b.dataset.v);
+  });
+});
+
+/* Sliders and numbers */
+$$('input[data-bind]').forEach(el => {
+  el.addEventListener('input', () => {
+    let v = el.value === '' ? NaN : Math.round(+el.value);
+    if (Number.isNaN(v)) return;
+    v = Math.max(+el.min, Math.min(+el.max, v));
+    change(el.dataset.bind, v);
+  });
+  if (el.type === 'number') el.addEventListener('blur', () => refresh());
+});
+
+$$('[data-step]').forEach(b => b.addEventListener('click', () => {
+  const ed = b.closest('.strip-editor');
+  const strip = ed.dataset.strip;
+  change(strip + '.leds', Math.max(0, Math.min(300, S[strip].leds + +b.dataset.step)));
+}));
+
+$$('.strip-editor').forEach(ed => {
+  const strip = ed.dataset.strip;
+  $('[data-color]', ed).addEventListener('input', e => {
+    S[strip].hex = e.target.value.slice(1).toUpperCase();
+    S[strip].mode = 'color';
+    dirty = true;
+    refresh();
+  });
+  const hex = $('[data-hex]', ed);
+  hex.addEventListener('input', () => {
+    const v = hex.value.replace(/^#/, '');
+    if (/^[0-9a-fA-F]{6}$/.test(v)) {
+      S[strip].hex = v.toUpperCase();
+      dirty = true;
+      refresh(hex);
+    }
+  });
+  hex.addEventListener('blur', () => refresh());
+  $('[data-presets]', ed).addEventListener('click', e => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    S[strip].hex = b.dataset.preset;
+    dirty = true;
+    refresh();
+  });
+  $('[data-balreset]', ed).addEventListener('click', () => {
+    S[strip].bal = [100, 100, 100];
+    dirty = true;
+    refresh();
+  });
+});
+
+$$('[data-tab]').forEach(el => el.addEventListener('click', () => { tab = el.dataset.tab; refresh(); }));
+
+$('#btnOpen').addEventListener('click', openConfig);
+$('#btnSave').addEventListener('click', save);
+$('#btnMore').addEventListener('click', e => { e.stopPropagation(); $('#menu').classList.toggle('open'); });
+document.addEventListener('click', () => $('#menu').classList.remove('open'));
+$('#mDownload').addEventListener('click', () => download());
+$('#mDefaults').addEventListener('click', () => {
+  S = defaults();
+  dirty = true;
+  refresh();
+  toast('すべて初期値に戻しました。保存すると config.txt に書き込みます。', 'ok');
+});
+$('#warnChip').addEventListener('click', () =>
+  toast('書き方が正しくなかった行（保存すると正しい書き方に直ります）', 'bad', ignoredLines.join('\n')));
+
+function modeLabel(s) {
+  return { video: 'VIDEO ' + s.area[0] + '–' + s.area[1] + '%', rainbow: 'RAINBOW', off: 'OFF', color: '#' + s.hex }[s.mode];
+}
+
+/* Everything on the page from S. keep: an input not to overwrite. */
+function refresh(keep) {
+  $$('[data-bind]').forEach(el => {
+    const v = getPath(el.dataset.bind);
+    if (el.tagName === 'INPUT') {
+      if (el !== keep && document.activeElement !== el || el.type === 'range') el.value = v;
+    } else {
+      $$('[data-v]', el).forEach(b => b.classList.toggle('on', String(v) === b.dataset.v));
+    }
+  });
+  $$('[data-show]').forEach(el => { el.textContent = getPath(el.dataset.show); });
+
+  for (const strip of ['ring', 'tape']) {
+    const s = S[strip];
+    const ed = $('.strip-editor[data-strip="' + strip + '"]');
+    ed.classList.toggle('on', tab === strip);
+    $$('.when', ed).forEach(w => {
+      const on = w.dataset.when === 'lit' ? s.mode !== 'off' : w.dataset.when === s.mode;
+      w.classList.toggle('on', on);
+    });
+    const span = $('.dual .span', ed);
+    span.style.left = s.area[0] + '%';
+    span.style.width = (s.area[1] - s.area[0]) + '%';
+    const col = $('[data-color]', ed);
+    col.value = '#' + s.hex.toLowerCase();
+    col.style.setProperty('--swatch', '#' + s.hex);
+    const hex = $('[data-hex]', ed);
+    if (hex !== keep && document.activeElement !== hex) hex.value = '#' + s.hex;
+
+    const band = $('.band[data-strip="' + strip + '"]');
+    band.classList.toggle('off', s.mode !== 'video' || s.leds === 0);
+    band.style.top = s.area[0] + '%';
+    band.style.height = (s.area[1] - s.area[0]) + '%';
+    $('.tag span', band).textContent = s.area[0] + '–' + s.area[1] + '%';
+
+    $('#' + strip + 'Call').textContent = s.leds ? s.leds + ' LEDs · ' + modeLabel(s) : 'なし';
+  }
+  $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
+
+  const fs = $('#fileState');
+  fs.classList.toggle('loaded', !!source && !dirty);
+  fs.classList.toggle('dirty', dirty);
+  $('#fileName').textContent = source == null
+    ? (dirty ? '新しい設定 ・ まだ保存していません' : 'config.txt を開いてください')
+    : (fileLabel || 'config.txt') + (dirty ? ' ・ 未保存の変更があります' : '');
+  $('#btnSave').classList.toggle('dirty', dirty);
+  const wc = $('#warnChip');
+  wc.classList.toggle('show', ignoredLines.length > 0);
+  wc.textContent = '読めなかった行 ' + ignoredLines.length;
+}
+
+let toastTimer = 0;
+function toast(msg, kind, detail) {
+  const t = $('#toast');
+  t.className = 'toast show ' + (kind || '');
+  t.textContent = msg;
+  if (detail) {
+    const pre = document.createElement('pre');
+    pre.textContent = detail;
+    t.appendChild(pre);
+  }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), detail ? 9000 : 4200);
+}
+
+/* Drag the bands on the screen */
+$$('.band').forEach(band => {
+  const strip = band.dataset.strip;
+  let drag = null;
+  band.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    band.setPointerCapture(e.pointerId);
+    const r = $('#bands').getBoundingClientRect();
+    drag = { r, edge: e.target.dataset.edge, y0: e.clientY, a0: S[strip].area.slice() };
+    band.style.cursor = drag.edge ? 'ns-resize' : 'grabbing';
+    tab = strip;
+  });
+  band.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const pct = (e.clientY - drag.r.top) / drag.r.height * 100;
+    if (drag.edge !== undefined) {
+      change(strip + '.area.' + drag.edge, pct);
+    } else {
+      const h = drag.a0[1] - drag.a0[0];
+      let top = Math.round(drag.a0[0] + (e.clientY - drag.y0) / drag.r.height * 100);
+      top = Math.max(0, Math.min(100 - h, top));
+      S[strip].area = [top, top + h];
+      dirty = true;
+      refresh();
+    }
+  });
+  const end = () => { drag = null; band.style.cursor = ''; };
+  band.addEventListener('pointerup', end);
+  band.addEventListener('pointercancel', end);
+});
+
+/* ================================================================
+ * Preview: the screen, and the LEDs as lss-light drives them
+ * ================================================================ */
+
+const GAMMA = 2.2;
+const LIN = new Float32Array(256);
+for (let i = 0; i < 256; i++) LIN[i] = Math.pow(i / 255, GAMMA);
+const WHEEL = 1536;
+const wheel = new Float32Array(WHEEL * 3);
+for (let w = 0; w < WHEEL; w++) {
+  const x = w * 6 / WHEEL, f = x - Math.floor(x);
+  const rgb = [[1, f, 0], [1 - f, 1, 0], [0, 1, f], [0, 1 - f, 1], [f, 0, 1], [1, 0, 1 - f]][Math.floor(x)];
+  for (let c = 0; c < 3; c++) wheel[w * 3 + c] = Math.pow(rgb[c], GAMMA);
+}
+const FADE = 0.18, MA_PER_COLOUR = 20, RAINBOW_S = 5;
+
+const screen = $('#screenCanvas');
+const sctx = screen.getContext('2d');
+const snap = document.createElement('canvas');
+snap.width = 32;
+snap.height = 64;
+const snapCtx = snap.getContext('2d', { willReadFrequently: true });
+const video = $('#video');
+let useVideo = false;
+
+const model = {
+  ring: { shown: [0, 0, 0], video: [0, 0, 0], out: new Uint8ClampedArray(300 * 3) },
+  tape: { shown: [0, 0, 0], video: [0, 0, 0], out: new Uint8ClampedArray(300 * 3) },
+};
+let maNow = 0, maRaw = 0;
+
+/* ---- what plays on the screen ---- */
+
+const SCENES = [
+  [[205, 95, 60], [280, 90, 55]],     // cyan above, violet below
+  [[25, 100, 58], [330, 95, 52]],     // orange above, pink below
+  [[140, 85, 50], [215, 100, 45]],    // green above, blue below
+  [[50, 100, 62], [5, 95, 55]],       // gold above, red below
+  [[300, 90, 60], [180, 95, 50]],     // magenta above, teal below
+];
+function lerp(a, b, t) { return a + (b - a) * t; }
+function hueLerp(a, b, t) { let d = ((b - a + 540) % 360) - 180; return (a + d * t + 360) % 360; }
+
+function drawDemo(t) {
+  const W = screen.width, H = screen.height;
+  const k = t / 7, f = k - Math.floor(k);
+  const i = ((Math.floor(k) % SCENES.length) + SCENES.length) % SCENES.length;
+  const e = f < 0.75 ? 0 : (f - 0.75) / 0.25;
+  const ease = e * e * (3 - 2 * e);
+  const a = SCENES[i], b = SCENES[(i + 1) % SCENES.length];
+  const top = a[0].map((v, j) => j ? lerp(v, b[0][j], ease) : hueLerp(v, b[0][0], ease));
+  const bot = a[1].map((v, j) => j ? lerp(v, b[1][j], ease) : hueLerp(v, b[1][0], ease));
+
+  sctx.globalCompositeOperation = 'source-over';
+  const bg = sctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, `hsl(${top[0]} ${top[1]}% 7%)`);
+  bg.addColorStop(1, `hsl(${bot[0]} ${bot[1]}% 6%)`);
+  sctx.fillStyle = bg;
+  sctx.fillRect(0, 0, W, H);
+
+  sctx.globalCompositeOperation = 'lighter';
+  for (let n = 0; n < 7; n++) {
+    const up = n < 4;
+    const c = up ? top : bot;
+    const y0 = up ? 0.08 + n * 0.12 : 0.58 + (n - 4) * 0.14;
+    const x = W * (0.5 + 0.42 * Math.sin(t * (0.31 + n * 0.07) + n * 1.7));
+    const y = H * (y0 + 0.06 * Math.sin(t * (0.23 + n * 0.05) + n));
+    const r = W * (0.55 + 0.25 * Math.sin(t * 0.4 + n * 2.1));
+    const h = (c[0] + (n % 2 ? 18 : -14) * Math.sin(t * 0.5 + n)) % 360;
+    const g = sctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `hsla(${h} ${c[1]}% ${c[2]}% / 0.85)`);
+    g.addColorStop(1, `hsla(${h} ${c[1]}% ${c[2]}% / 0)`);
+    sctx.fillStyle = g;
+    sctx.fillRect(0, 0, W, H);
+  }
+  /* a slow sweep of light */
+  const sy = ((t * 0.09) % 1.4 - 0.2) * H;
+  const sw = sctx.createLinearGradient(0, sy - H * 0.06, 0, sy + H * 0.06);
+  sw.addColorStop(0, 'rgba(255,255,255,0)');
+  sw.addColorStop(0.5, 'rgba(255,255,255,0.10)');
+  sw.addColorStop(1, 'rgba(255,255,255,0)');
+  sctx.fillStyle = sw;
+  sctx.fillRect(0, 0, W, H);
+  sctx.globalCompositeOperation = 'source-over';
+}
+
+/* The video, as omxplayer puts it on the screen: rotated clockwise, then
+ * stretched, cropped to fill, or letterboxed */
+function drawVideo() {
+  const W = screen.width, H = screen.height;
+  sctx.fillStyle = '#000';
+  sctx.fillRect(0, 0, W, H);
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return;
+  const quarter = S.rotate % 180 !== 0;
+  const tw = quarter ? H : W, th = quarter ? W : H;
+  let dw = tw, dh = th;
+  if (S.fit !== 'stretch') {
+    const sc = S.fit === 'fill' ? Math.max(tw / vw, th / vh) : Math.min(tw / vw, th / vh);
+    dw = vw * sc;
+    dh = vh * sc;
+  }
+  sctx.save();
+  sctx.translate(W / 2, H / 2);
+  sctx.rotate(S.rotate * Math.PI / 180);
+  sctx.beginPath();
+  sctx.rect(-tw / 2, -th / 2, tw, th);
+  sctx.clip();
+  sctx.drawImage(video, -dw / 2, -dh / 2, dw, dh);
+  sctx.restore();
+}
+
+/* ---- the LEDs, step by step as lss-light: 30 a second ---- */
+
+function snapshot() {
+  snapCtx.drawImage(screen, 0, 0, 32, 64);
+  const px = snapCtx.getImageData(0, 0, 32, 64).data;
+  for (const strip of ['ring', 'tape']) {
+    const s = S[strip];
+    if (s.mode !== 'video') continue;
+    const top = Math.floor(s.area[0] * 64 / 100);
+    let bot = Math.floor((s.area[1] * 64 + 99) / 100);
+    if (bot <= top) bot = top + 1;
+    const sum = [0, 0, 0];
+    for (let y = top; y < bot; y++)
+      for (let x = 0; x < 32; x++) {
+        const o = (y * 32 + x) * 4;
+        sum[0] += LIN[px[o]]; sum[1] += LIN[px[o + 1]]; sum[2] += LIN[px[o + 2]];
+      }
+    const n = 32 * (bot - top);
+    model[strip].video = sum.map(v => v / n);
+  }
+}
+
+let frame = 0;
+function step(t) {
+  if (frame++ % 3 === 0) snapshot();
+  const phase = (t / RAINBOW_S) % 1;
+  const v = { ring: null, tape: null };
+  let ma = 0;
+  for (const strip of ['ring', 'tape']) {
+    const s = S[strip], m = model[strip];
+    const target = s.mode === 'video' ? m.video :
+                   s.mode === 'color' ? [0, 2, 4].map(i => LIN[parseInt(s.hex.substr(i, 2), 16)]) :
+                   s.mode === 'rainbow' ? [1, 1, 1] : [0, 0, 0];
+    for (let c = 0; c < 3; c++) m.shown[c] += (target[c] - m.shown[c]) * FADE;
+    const arr = new Float32Array(s.leds * 3);
+    for (let i = 0; i < s.leds; i++) {
+      let col = [1, 1, 1];
+      if (s.mode === 'rainbow') {
+        const h = i / s.leds - phase;
+        const w = Math.min(WHEEL - 1, Math.floor((h - Math.floor(h)) * WHEEL));
+        col = [wheel[w * 3], wheel[w * 3 + 1], wheel[w * 3 + 2]];
+      }
+      for (let c = 0; c < 3; c++) {
+        const x = col[c] * m.shown[c] * 255 * s.bright / 100 * s.bal[c] / 100;
+        arr[i * 3 + c] = x;
+        ma += x;
+      }
+    }
+    v[strip] = arr;
+  }
+  ma = ma / 255 * MA_PER_COLOUR;
+  const scale = ma > S.limit ? S.limit / ma : 1;
+  for (const strip of ['ring', 'tape']) {
+    const out = model[strip].out, arr = v[strip];
+    for (let i = 0; i < arr.length; i++) out[i] = Math.floor(arr[i] * scale);
+  }
+  maRaw = ma;
+  maNow = ma * scale;
+}
+
+/* ---- drawing the LEDs ---- */
+
+const ENC = new Uint8ClampedArray(256);   /* LED level -> screen level */
+for (let i = 0; i < 256; i++) ENC[i] = Math.round(255 * Math.pow(i / 255, 1 / GAMMA));
+
+function fitCanvas(c) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const r = c.getBoundingClientRect();
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  return dpr;
+}
+
+function led(ctx, x, y, size, r, g, b) {
+  const R = ENC[r], G = ENC[g], B = ENC[b];
+  const lvl = Math.max(R, G, B) / 255;
+  ctx.fillStyle = '#1a1d24';
+  ctx.fillRect(x - size * 0.55, y - size * 0.55, size * 1.1, size * 1.1);
+  if (lvl < 0.02) {
+    ctx.fillStyle = '#2a2f3a';
+    ctx.beginPath(); ctx.arc(x, y, size * 0.28, 0, Math.PI * 2); ctx.fill();
+    return;
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  const g1 = ctx.createRadialGradient(x, y, 0, x, y, size * 4.5);
+  g1.addColorStop(0, `rgba(${R},${G},${B},${0.5 * lvl})`);
+  g1.addColorStop(0.35, `rgba(${R},${G},${B},${0.16 * lvl})`);
+  g1.addColorStop(1, `rgba(${R},${G},${B},0)`);
+  ctx.fillStyle = g1;
+  ctx.fillRect(x - size * 4.5, y - size * 4.5, size * 9, size * 9);
+  const g2 = ctx.createRadialGradient(x, y, 0, x, y, size * 0.75);
+  g2.addColorStop(0, `rgba(${Math.min(255, R + 140 * lvl)},${Math.min(255, G + 140 * lvl)},${Math.min(255, B + 140 * lvl)},1)`);
+  g2.addColorStop(0.5, `rgba(${R},${G},${B},1)`);
+  g2.addColorStop(1, `rgba(${R},${G},${B},0)`);
+  ctx.fillStyle = g2;
+  ctx.beginPath(); ctx.arc(x, y, size * 0.75, 0, Math.PI * 2); ctx.fill();
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* A soft bloom over what the LEDs light, where the browser can blur */
+function bloom(c) {
+  const ctx = c.getContext('2d');
+  ctx.filter = 'blur(1px)';
+  const ok = ctx.filter === 'blur(1px)';
+  ctx.filter = 'none';
+  if (!ok) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.85;
+  ctx.filter = `blur(${7 * dpr}px)`;
+  ctx.drawImage(c, 0, 0);
+  ctx.restore();
+}
+
+function meanColour(strip) {
+  const n = S[strip].leds, out = model[strip].out;
+  if (!n) return [0, 0, 0];
+  const s = [0, 0, 0];
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) s[c] += out[i * 3 + c];
+  return s.map(v => ENC[Math.round(v / n)]);
+}
+
+function drawRing() {
+  const c = $('#ringCanvas'), dpr = fitCanvas(c), ctx = c.getContext('2d');
+  const W = c.width, H = c.height, cx = W / 2, cy = H / 2, R = W * 0.36;
+  ctx.clearRect(0, 0, W, H);
+  const n = S.ring.leds;
+  /* the board */
+  ctx.lineWidth = W * 0.085;
+  ctx.strokeStyle = '#0b0e14';
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = 1 * dpr;
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  ctx.beginPath(); ctx.arc(cx, cy, R + W * 0.0425, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, R - W * 0.0425, 0, Math.PI * 2); ctx.stroke();
+  if (!n) {
+    ctx.fillStyle = '#545c6e';
+    ctx.font = `${12 * dpr}px ${getComputedStyle(document.body).fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('つながない', cx, cy + 4 * dpr);
+    return;
+  }
+  const size = Math.min(W * 0.034, (2 * Math.PI * R / n) * 0.42);
+  const out = model.ring.out;
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / n;
+    led(ctx, cx + R * Math.cos(a), cy + R * Math.sin(a), size, out[i * 3], out[i * 3 + 1], out[i * 3 + 2]);
+  }
+  bloom(c);
+}
+
+function drawTape() {
+  const c = $('#tapeCanvas'), dpr = fitCanvas(c), ctx = c.getContext('2d');
+  const W = c.width, H = c.height, y = H / 2;
+  ctx.clearRect(0, 0, W, H);
+  const n = S.tape.leds;
+  const x0 = H * 0.5, x1 = W - H * 0.5;
+  ctx.fillStyle = '#0b0e14';
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  ctx.lineWidth = dpr;
+  ctx.beginPath();
+  ctx.roundRect(x0 - H * 0.3, y - H * 0.2, x1 - x0 + H * 0.6, H * 0.4, H * 0.12);
+  ctx.fill(); ctx.stroke();
+  if (!n) {
+    ctx.fillStyle = '#545c6e';
+    ctx.font = `${12 * dpr}px ${getComputedStyle(document.body).fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('つながない', W / 2, y + 4 * dpr);
+    return;
+  }
+  const pitch = (x1 - x0) / Math.max(1, n - 1);
+  const size = Math.min(H * 0.17, pitch * 0.5);
+  const out = model.tape.out;
+  for (let i = 0; i < n; i++)
+    led(ctx, n === 1 ? W / 2 : x0 + i * pitch, y, size, out[i * 3], out[i * 3 + 1], out[i * 3 + 2]);
+  bloom(c);
+}
+
+function drawLogo(t) {
+  const c = $('#logo'), ctx = c.getContext('2d'), W = c.width;
+  ctx.clearRect(0, 0, W, W);
+  for (let i = 0; i < 12; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 6;
+    const h = (i * 30 + t * 60) % 360;
+    ctx.fillStyle = `hsl(${h} 100% 62%)`;
+    ctx.shadowColor = `hsl(${h} 100% 60%)`;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(W / 2 + W * 0.36 * Math.cos(a), W / 2 + W * 0.36 * Math.sin(a), W * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+}
+
+function drawPower() {
+  const pct = Math.min(1, maRaw / S.limit);
+  $('#gaugeFill').style.width = (pct * 100).toFixed(1) + '%';
+  $('#maNow').textContent = Math.round(maNow);
+  const note = $('#maNote');
+  if (maRaw > S.limit + 0.5) {
+    note.textContent = '上限で ' + Math.round(S.limit / maRaw * 100) + '% に減光中';
+    note.className = 'limited';
+  } else {
+    note.textContent = '上限 ' + S.limit + ' mA';
+    note.className = '';
+  }
+}
+
+function drawAmbient() {
+  const r = meanColour('ring'), t = meanColour('tape');
+  const root = document.documentElement.style;
+  root.setProperty('--ring-glow', `rgba(${r[0]},${r[1]},${r[2]},0.42)`);
+  root.setProperty('--tape-glow', `rgba(${t[0]},${t[1]},${t[2]},0.42)`);
+}
+
+/* ---- the loop ---- */
+
+let last = performance.now(), acc = 0;
+const T0 = performance.now();
+function loop(now) {
+  /* The first frame can be stamped a little before T0 */
+  const t = Math.max(0, (now - T0) / 1000);
+  if (useVideo) drawVideo(); else drawDemo(t);
+  acc += now - last;
+  last = now;
+  if (acc > 500) acc = 34;
+  let stepped = false;
+  while (acc >= 1000 / 30) { acc -= 1000 / 30; step(t); stepped = true; }
+  if (stepped) {
+    drawRing();
+    drawTape();
+    drawAmbient();
+    drawPower();
+  }
+  drawLogo(t);
+  requestAnimationFrame(loop);
+}
+
+/* ---- the preview's own video ---- */
+
+$('#btnVideo').addEventListener('click', () => $('#videoInput').click());
+$('#videoInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (video.src) URL.revokeObjectURL(video.src);
+  video.src = URL.createObjectURL(file);
+  video.play().then(() => {
+    useVideo = true;
+    $('#sourceChip').textContent = file.name.toUpperCase();
+    $('#btnVideo').classList.add('on');
+    $('#btnDemo').classList.remove('on');
+  }).catch(() => toast('この動画はブラウザでは再生できませんでした。', 'bad'));
+});
+$('#btnDemo').addEventListener('click', () => {
+  useVideo = false;
+  video.pause();
+  $('#sourceChip').textContent = 'DEMO';
+  $('#btnDemo').classList.add('on');
+  $('#btnVideo').classList.remove('on');
+});
+
+/* For tests */
+window.LSS = { parseConfig, serialize, defaults, load, get state() { return S; }, get text() { return serialize(S, source); } };
+
+refresh();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
