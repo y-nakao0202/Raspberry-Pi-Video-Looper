@@ -44,6 +44,11 @@
 #                                 together (default: 1000)
 # Lines that cannot be read are ignored, and logged to /run/lss-player.log.
 #
+# Whether the ring (HALO) and the tape (ABYSS) are plugged in is read from
+# their detect lines: GPIO23 and GPIO19, inputs pulled up (config.txt of
+# the firmware). An LED's plug ties its line to GND: low, plugged in. One
+# that is not plugged in gets no LEDs (as light_*_leds=0).
+#
 #   lss-player          play (S91omxplayer runs it in the background)
 #   lss-player --list   print the videos in playing order
 #   lss-player --live   show what LSS-Settings.exe sets, while LSS is
@@ -52,6 +57,8 @@
 # --live: LSS-Settings.exe sends lines over the USB serial port
 # (/dev/ttyGS0), and gets a line back for each:
 #   hello                 -> lss 1
+#   leds                  which LEDs are plugged in, read again now
+#                         -> leds ring=1|0 tape=1|0
 #   config K=V K=V ...    the settings, as in Config.txt -> ok config
 #   source demo           play the demo video (/usr/share/lss/demo.mp4,
 #                         made by tools/demo-video), over and over
@@ -319,6 +326,70 @@ splash() {
     /usr/bin/psplash-write "$1" 2>/dev/null || true
 }
 
+# The LEDs' detect lines: low when an LED's plug is in
+RING_DETECT_GPIO=23
+TAPE_DETECT_GPIO=19
+GPIO_SYS=/sys/class/gpio
+
+# 1 if plugged in. Until read, or if the lines cannot be read: 1, as
+# without them.
+RING_FOUND=1
+TAPE_FOUND=1
+
+# Line $1 (BCM number) through sysfs. Succeeds if it is low (plugged in),
+# fails with 1 if high, with 2 if it cannot be read.
+detect_line() {
+    if [ -z "$GPIO_BASE" ]; then
+        # The SoC's own GPIOs, wherever the kernel numbers them from
+        for chip in "$GPIO_SYS"/gpiochip*; do
+            [ "$(cat "$chip/label" 2>/dev/null)" = pinctrl-bcm2835 ] || continue
+            GPIO_BASE=$(cat "$chip/base")
+            break
+        done
+        [ -n "$GPIO_BASE" ] || GPIO_BASE=0
+    fi
+
+    n=$((GPIO_BASE + $1))
+    pin=$GPIO_SYS/gpio$n
+    [ -d "$pin" ] || echo "$n" > "$GPIO_SYS/export" 2>/dev/null
+    [ -r "$pin/value" ] || return 2
+    echo in > "$pin/direction" 2>/dev/null
+
+    # Two reads of three, against noise on a long wire
+    low=0
+    for i in 1 2 3; do
+        [ "$(cat "$pin/value" 2>/dev/null)" = 0 ] && low=$((low + 1))
+        [ "$i" = 3 ] || sleep 0.01
+    done
+    [ "$low" -ge 2 ] && return 0
+    return 1
+}
+
+# RING_FOUND, TAPE_FOUND: 1 if plugged in
+detect_leds() {
+    detect_line "$RING_DETECT_GPIO"
+    case $? in
+        0) RING_FOUND=1 ;;
+        1) RING_FOUND=0 ;;
+        *) RING_FOUND=1
+           log "light: cannot read GPIO$RING_DETECT_GPIO, ring taken as plugged in" ;;
+    esac
+
+    detect_line "$TAPE_DETECT_GPIO"
+    case $? in
+        0) TAPE_FOUND=1 ;;
+        1) TAPE_FOUND=0 ;;
+        *) TAPE_FOUND=1
+           log "light: cannot read GPIO$TAPE_DETECT_GPIO, tape taken as plugged in" ;;
+    esac
+}
+
+# The LEDs that are not plugged in: none
+detected_leds() {
+    [ "$RING_FOUND" = 1 ] || LIGHT_RING_LEDS=0
+    [ "$TAPE_FOUND" = 1 ] || LIGHT_TAPE_LEDS=0
+}
+
 # lss-light's options for the settings, in LIGHT_OPTS. read_config has
 # checked each: no spaces, nothing a shell would expand.
 light_options() {
@@ -338,7 +409,7 @@ start_light() {
     [ -x "$LIGHT_BIN" ] || return 0
 
     if [ "$LIGHT_RING_LEDS" -eq 0 ] && [ "$LIGHT_TAPE_LEDS" -eq 0 ]; then
-        log "light: no LEDs (light_ring_leds=0, light_tape_leds=0)"
+        log "light: no LEDs (none plugged in, or light_ring_leds=0 and light_tape_leds=0)"
         return 0
     fi
 
@@ -825,6 +896,9 @@ live_config() {
     printf '%s\n' "$1" | tr ' ' '\n' > "$CONFIG"
     defaults
     read_config
+    CONFIG_RING_LEDS=$LIGHT_RING_LEDS
+    CONFIG_TAPE_LEDS=$LIGHT_TAPE_LEDS
+    detected_leds
 
     # The video turns, or fits otherwise: start it again so. Again too
     # if it ended.
@@ -839,10 +913,28 @@ live_config() {
     live_reply "ok config"
 }
 
+# leds: read the detect lines again. A change goes to the LEDs at once.
+live_leds() {
+    found="$RING_FOUND $TAPE_FOUND"
+    detect_leds
+
+    if [ "$RING_FOUND $TAPE_FOUND" != "$found" ]; then
+        log "live: plugged in: ring $RING_FOUND, tape $TAPE_FOUND"
+        LIGHT_RING_LEDS=$CONFIG_RING_LEDS
+        LIGHT_TAPE_LEDS=$CONFIG_TAPE_LEDS
+        detected_leds
+        [ -n "$LIGHT_PID" ] && live_light
+    fi
+
+    live_reply "leds ring=$RING_FOUND tape=$TAPE_FOUND"
+}
+
 live_line() {
     case "$1" in
         hello)
             live_reply "lss 1" ;;
+        leds)
+            live_leds ;;
         "config "*)
             live_config "${1#config }" ;;
         "source demo")
@@ -897,6 +989,12 @@ live() {
     # As when playing: omxplayer looks for a DBus bus
     start_bus
 
+    CONFIG_RING_LEDS=$LIGHT_RING_LEDS
+    CONFIG_TAPE_LEDS=$LIGHT_TAPE_LEDS
+    detect_leds
+    detected_leds
+    log "live: plugged in: ring $RING_FOUND, tape $TAPE_FOUND"
+
     log "live: waiting on $LIVE_TTY"
 
     # The port ends when the PC goes (hang up): open it again, and wait
@@ -940,6 +1038,12 @@ trap '' HUP
 trap stop TERM INT
 
 read_config
+
+detect_leds
+log "light: plugged in: ring $RING_FOUND (GPIO$RING_DETECT_GPIO)," \
+    "tape $TAPE_FOUND (GPIO$TAPE_DETECT_GPIO)"
+detected_leds
+
 omx_options
 
 # The video playing

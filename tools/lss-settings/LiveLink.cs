@@ -12,8 +12,12 @@ namespace Lss
     // serial port too (the Linux gadget g_acm_ms), and lss-player --live
     // shows on its screen and LEDs what the settings screen sets.
     //
-    // Lines of text each way. To LSS: hello, config K=V ..., source demo,
-    // source video NAME, stop. From LSS: lss 1 (to hello), ok ..., error ...
+    // Lines of text each way. To LSS: hello, leds, config K=V ...,
+    // source demo, source video NAME, stop. From LSS: lss 1 (to hello),
+    // leds ring=1|0 tape=1|0, ok ..., error ...
+    //
+    // Every few seconds, it asks which LEDs are plugged in (leds): the page
+    // greys out those that are not.
     //
     // A thread of its own looks for the port, opens it, and sends; another
     // reads. The callbacks come on those threads.
@@ -23,6 +27,9 @@ namespace Lss
         const string DeviceId = "VID_1D6B&PID_0106";
 
         public enum State { None, Waiting, Ready }
+
+        // How often to ask which LEDs are plugged in
+        static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(3);
 
         readonly object gate = new object();
         readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -37,6 +44,7 @@ namespace Lss
         SerialPort port;
         State state = State.None;
         int timeouts;
+        DateTime lastPoll;
 
         public LiveLink(Action<State, string> onState, Action<string> onReply)
         {
@@ -117,9 +125,21 @@ namespace Lss
                         Thread.Sleep(100);
 
                     if (answered)
+                    {
                         SetState(State.Ready);
+                        lastPoll = DateTime.MinValue;
+                    }
                     else
+                    {
                         wake.WaitOne(1000);
+                    }
+                    continue;
+                }
+
+                if (DateTime.UtcNow - lastPoll >= PollEvery)
+                {
+                    lastPoll = DateTime.UtcNow;
+                    Write("leds");
                     continue;
                 }
 

@@ -58,6 +58,11 @@ dtoverlay=disable-wifi
 dtoverlay=dwc2,dr_mode=peripheral
 device_tree=bcm2708-rpi-zero-w.dtb
 
+# The LEDs' detect lines (lss-player): GPIO23 for HALO (the ring), GPIO19
+# for ABYSS (the tape), inputs with a pull-up. An LED's plug ties its
+# line to GND: low, plugged in; high, not.
+gpio=19,23=ip,pu
+
 hdmi_force_hotplug=1
 hdmi_group=2
 hdmi_mode=87
