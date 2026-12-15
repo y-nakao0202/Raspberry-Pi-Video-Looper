@@ -17,7 +17,8 @@ namespace Lss
 {
     // A window with no frame of its own: settings.html draws the title bar,
     // with its buttons, and tells the window what to do over WebView2's
-    // messages. The window reads and writes Config\Config.txt.
+    // messages. The window reads and writes Config\Config.txt, and passes
+    // what the page shows on to LSS when it is plugged in (LiveLink).
     //
     // The exe is at the top of the LSS_VIDEO drive:
     //   LSS-Settings.exe, Readme.txt
@@ -39,6 +40,7 @@ namespace Lss
         int edge = EdgeLogical;
         bool dirty;
         bool mayClose;
+        LiveLink live;
 
         string ConfigDir => Path.Combine(folder, "Config");
         string ConfigPath => Path.Combine(ConfigDir, "Config.txt");
@@ -192,6 +194,38 @@ namespace Lss
                     e.Cancel = true;
             };
             core.Navigate("https://" + Host + "/" + Page);
+
+            live = new LiveLink(
+                (state, port) => OnUi(() => PostLive(state, port)),
+                line => OnUi(() => Post(new { type = "live-reply", line })));
+        }
+
+        // From another thread, on the window's
+        void OnUi(Action action)
+        {
+            try
+            {
+                if (IsHandleCreated && !IsDisposed)
+                    BeginInvoke(action);
+            }
+            catch (Exception)
+            {
+                // Closing
+            }
+        }
+
+        void PostLive(LiveLink.State state, string port)
+        {
+            Post(new { type = "live-state", state = state.ToString().ToLowerInvariant(), port });
+        }
+
+        // One line to LSS: no line ends or other control characters
+        static string OneLine(string s)
+        {
+            var b = new StringBuilder(s.Length);
+            foreach (var c in s)
+                b.Append(c < ' ' || c == '\x7f' ? ' ' : c);
+            return b.ToString().Trim();
         }
 
         // WebView2Loader.dll, for this process, out of the exe into
@@ -294,6 +328,26 @@ namespace Lss
                     mayClose = m.TryGetValue("force", out object force) && force is bool f && f;
                     Close();
                     break;
+                case "list-videos":
+                    Post(new { type = "videos", videos = Videos() });
+                    break;
+
+                // What the page shows, on LSS too
+                case "live-config":
+                    if (live != null && m.TryGetValue("settings", out object settingsLine) && settingsLine is string sl)
+                        live.Send("config " + OneLine(sl));
+                    break;
+                case "live-source":
+                    if (live != null)
+                    {
+                        var name = m.TryGetValue("name", out object n) ? n as string : null;
+                        live.Send(string.IsNullOrEmpty(name) ? "source demo" : "source video " + OneLine(name));
+                    }
+                    break;
+                case "live-stop":
+                    if (live != null)
+                        live.Send("stop");
+                    break;
             }
         }
 
@@ -322,6 +376,9 @@ namespace Lss
                 videos = Videos(),
                 maximized = WindowState == FormWindowState.Maximized,
             });
+
+            if (live != null)
+                PostLive(live.Current, live.PortName);
         }
 
         // "LSS_VIDEO (E:)", or the folder
@@ -441,6 +498,18 @@ namespace Lss
             base.OnFormClosing(e);
         }
 
+        // LSS stops showing what the page showed
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (live != null)
+            {
+                live.Dispose();
+                live = null;
+            }
+
+            base.OnFormClosed(e);
+        }
+
         // The edges, around the page, resize the window
         protected override void WndProc(ref Message m)
         {
@@ -464,9 +533,14 @@ namespace Lss
                 return;
             }
 
+            // A USB device came or went: LSS, maybe
+            if (m.Msg == WM_DEVICECHANGE && live != null)
+                live.Rescan();
+
             base.WndProc(ref m);
         }
 
+        const int WM_DEVICECHANGE = 0x219;
         const int WS_MAXIMIZEBOX = 0x10000;
         const int WS_MINIMIZEBOX = 0x20000;
         const int WS_SYSMENU = 0x80000;

@@ -606,6 +606,19 @@ input[type=color]::-moz-color-swatch { border: 0; border-radius: 14px; }
 }
 .preview-bar button:hover { color: var(--text); }
 .preview-bar button.on { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.preview-bar .sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line-hi); }
+.preview-bar .sep.only-app { display: none; }
+.app .preview-bar .sep.only-app { display: block; }
+/* LSS shows what the preview shows (in the app, LSS plugged in) */
+.preview-bar button.live { display: none; align-items: center; gap: 7px; padding: 0 12px 0 10px; letter-spacing: 0.04em; }
+.app .preview-bar button.live { display: inline-flex; }
+.live .ldot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; }
+.live.ready .ldot { border-color: var(--ok); }
+.live.ready.on { color: #fff; background: rgba(62, 240, 161, 0.12); box-shadow: inset 0 0 0 1px rgba(62, 240, 161, 0.35); }
+.live.ready.on .ldot { background: var(--ok); box-shadow: 0 0 10px var(--ok); animation: livePulse 1.8s ease-in-out infinite; }
+.live.waiting .ldot { border-color: var(--warn); border-top-color: transparent; animation: liveSpin 0.9s linear infinite; }
+@keyframes livePulse { 50% { box-shadow: 0 0 2px var(--ok); opacity: 0.55; } }
+@keyframes liveSpin { to { transform: rotate(360deg); } }
 
 /* ---------- footer, toast ---------- */
 footer {
@@ -752,6 +765,8 @@ footer b { color: #c7cfe0; font-weight: 600; margin-right: 6px; font-family: var
       <svg class="pv-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 10s3-6 8.5-6 8.5 6 8.5 6-3 6-8.5 6-8.5-6-8.5-6z"/><circle cx="10" cy="10" r="2.6"/></svg>
       <button type="button" id="btnDemo" class="on">デモ映像</button>
       <button type="button" id="btnVideo" title="LSS_VIDEO の Videos フォルダの動画（01_xxx.mp4 など）を選ぶと、合わせ方・回転・LED の色を確かめられます。動画はこのパソコンの中で再生するだけです。">動画で試す</button>
+      <span class="sep only-app"></span>
+      <button type="button" id="btnLive" class="live"><span class="ldot"></span><span id="liveText">LSS 未接続</span></button>
     </div>
     <div class="vpick" id="vpick" hidden></div>
     <div class="callout" data-tab="ring" style="--hl:var(--ring)"><b>HALO</b><span id="ringCall"></span></div>
@@ -1071,6 +1086,17 @@ function template(st) {
 
 let S = defaults();
 let source = null;          // Config.txt as read, or null
+
+/* Shown on LSS too (in the app, LSS plugged in): see liveSync */
+const live = {
+  on: localStorage.getItem('lss.live') !== 'off',
+  state: 'none',             // none: no LSS; waiting: LSS not answering yet; ready
+  port: '',
+  sentSettings: null,
+  sentSource: null,
+  timer: 0,
+};
+let liveVideo = null;        // the Videos folder's video playing, or null: the demo
 let fileHandle = null;      // File System Access handle, Chrome/Edge
 let fileLabel = '';
 let dirty = false;
@@ -1381,6 +1407,7 @@ function refresh(keep) {
   const wc = $('#warnChip');
   wc.classList.toggle('show', ignoredLines.length > 0);
   wc.textContent = '読めなかった行 ' + ignoredLines.length;
+  liveSync(true);
 }
 
 let toastTimer = 0;
@@ -1471,47 +1498,53 @@ const SCENES = [
 function lerp(a, b, t) { return a + (b - a) * t; }
 function hueLerp(a, b, t) { let d = ((b - a + 540) % 360) - 180; return (a + d * t + 360) % 360; }
 
-function drawDemo(t) {
-  const W = screen.width, H = screen.height;
+/* The demo: the same every DEMO_S seconds, so that it loops as a video
+ * (demo.mp4 on LSS, made from this: tools/demo-video). Each movement
+ * turns a whole number of times in DEMO_S. */
+const DEMO_S = 70, TURN = 2 * Math.PI / DEMO_S;
+const BLOB_X = [3, 4, 5, 6, 7, 7, 8], BLOB_Y = [3, 3, 4, 4, 5, 5, 6];
+
+function drawDemo(ctx, W, H, t) {
+  t = ((t % DEMO_S) + DEMO_S) % DEMO_S;
   const k = t / 7, f = k - Math.floor(k);
-  const i = ((Math.floor(k) % SCENES.length) + SCENES.length) % SCENES.length;
+  const i = Math.floor(k) % SCENES.length;
   const e = f < 0.75 ? 0 : (f - 0.75) / 0.25;
   const ease = e * e * (3 - 2 * e);
   const a = SCENES[i], b = SCENES[(i + 1) % SCENES.length];
   const top = a[0].map((v, j) => j ? lerp(v, b[0][j], ease) : hueLerp(v, b[0][0], ease));
   const bot = a[1].map((v, j) => j ? lerp(v, b[1][j], ease) : hueLerp(v, b[1][0], ease));
 
-  sctx.globalCompositeOperation = 'source-over';
-  const bg = sctx.createLinearGradient(0, 0, 0, H);
+  ctx.globalCompositeOperation = 'source-over';
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, `hsl(${top[0]} ${top[1]}% 7%)`);
   bg.addColorStop(1, `hsl(${bot[0]} ${bot[1]}% 6%)`);
-  sctx.fillStyle = bg;
-  sctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
 
-  sctx.globalCompositeOperation = 'lighter';
+  ctx.globalCompositeOperation = 'lighter';
   for (let n = 0; n < 7; n++) {
     const up = n < 4;
     const c = up ? top : bot;
     const y0 = up ? 0.08 + n * 0.12 : 0.58 + (n - 4) * 0.14;
-    const x = W * (0.5 + 0.42 * Math.sin(t * (0.31 + n * 0.07) + n * 1.7));
-    const y = H * (y0 + 0.06 * Math.sin(t * (0.23 + n * 0.05) + n));
-    const r = W * (0.55 + 0.25 * Math.sin(t * 0.4 + n * 2.1));
-    const h = (c[0] + (n % 2 ? 18 : -14) * Math.sin(t * 0.5 + n)) % 360;
-    const g = sctx.createRadialGradient(x, y, 0, x, y, r);
+    const x = W * (0.5 + 0.42 * Math.sin(TURN * BLOB_X[n] * t + n * 1.7));
+    const y = H * (y0 + 0.06 * Math.sin(TURN * BLOB_Y[n] * t + n));
+    const r = W * (0.55 + 0.25 * Math.sin(TURN * 4 * t + n * 2.1));
+    const h = (c[0] + (n % 2 ? 18 : -14) * Math.sin(TURN * 6 * t + n) + 360) % 360;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, `hsla(${h} ${c[1]}% ${c[2]}% / 0.85)`);
     g.addColorStop(1, `hsla(${h} ${c[1]}% ${c[2]}% / 0)`);
-    sctx.fillStyle = g;
-    sctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
   }
-  /* a slow sweep of light */
-  const sy = ((t * 0.09) % 1.4 - 0.2) * H;
-  const sw = sctx.createLinearGradient(0, sy - H * 0.06, 0, sy + H * 0.06);
+  /* a slow sweep of light, 5 times round */
+  const sy = ((t * 0.1) % 1.4 - 0.2) * H;
+  const sw = ctx.createLinearGradient(0, sy - H * 0.06, 0, sy + H * 0.06);
   sw.addColorStop(0, 'rgba(255,255,255,0)');
   sw.addColorStop(0.5, 'rgba(255,255,255,0.10)');
   sw.addColorStop(1, 'rgba(255,255,255,0)');
-  sctx.fillStyle = sw;
-  sctx.fillRect(0, 0, W, H);
-  sctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = sw;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 /* The video, as omxplayer puts it on the screen: rotated clockwise, then
@@ -1763,7 +1796,7 @@ const T0 = performance.now();
 function loop(now) {
   /* The first frame can be stamped a little before T0 */
   const t = Math.max(0, (now - T0) / 1000);
-  if (useVideo) drawVideo(); else drawDemo(t);
+  if (useVideo) drawVideo(); else drawDemo(sctx, screen.width, screen.height, t);
   acc += now - last;
   last = now;
   if (acc > 500) acc = 34;
@@ -1781,15 +1814,21 @@ function loop(now) {
 
 /* ---- the preview's own video ---- */
 
-function playVideo(src, name) {
+/* onDrive: a video in the Videos folder, which LSS can play too */
+function playVideo(src, name, onDrive) {
   if (video.src.startsWith('blob:')) URL.revokeObjectURL(video.src);
   video.src = src;
+  if (onDrive) {
+    liveVideo = name;
+    liveSync();
+  }
   video.play().then(() => {
     useVideo = true;
     $('#sourceChip').textContent = name.toUpperCase();
     $('#btnVideo').classList.add('on');
     $('#btnDemo').classList.remove('on');
-  }).catch(() => toast('この動画はここでは再生できませんでした（' + name + '）。', 'bad'));
+  }).catch(() => toast('この動画はここでは再生できませんでした（' + name + '）。' +
+    (onDrive && live.state === 'ready' && live.on ? 'LSS では再生しています。' : ''), 'bad'));
 }
 
 /* The videos as lss-player plays them: by their leading number */
@@ -1810,7 +1849,7 @@ function showPicker() {
       b.innerHTML = '<b></b><span></span>';
       b.querySelector('b').textContent = String(i + 1).padStart(2, '0');
       b.querySelector('span').textContent = name;
-      b.addEventListener('click', () => { p.hidden = true; playVideo('/Videos/' + encodeURIComponent(name), name); });
+      b.addEventListener('click', () => { p.hidden = true; playVideo('/Videos/' + encodeURIComponent(name), name, true); });
       p.appendChild(b);
     });
   } else {
@@ -1819,19 +1858,19 @@ function showPicker() {
     d.textContent = 'Videos フォルダに再生する動画（01_xxx.mp4 など）がありません。';
     p.appendChild(d);
   }
-  p.appendChild(document.createElement('hr'));
-  const other = document.createElement('button');
-  other.type = 'button';
-  other.innerHTML = '<b>…</b><span>ほかのファイルを選ぶ</span>';
-  other.addEventListener('click', () => { p.hidden = true; $('#videoInput').click(); });
-  p.appendChild(other);
   p.hidden = false;
 }
 
 $('#btnVideo').addEventListener('click', e => {
   if (!HOST) { $('#videoInput').click(); return; }
   e.stopPropagation();
-  if ($('#vpick').hidden) showPicker(); else $('#vpick').hidden = true;
+  if ($('#vpick').hidden) {
+    showPicker();
+    /* Videos copied in meanwhile show when the list comes */
+    hostSend({ type: 'list-videos' });
+  } else {
+    $('#vpick').hidden = true;
+  }
 });
 document.addEventListener('click', e => { if (!e.target.closest('#vpick')) $('#vpick').hidden = true; });
 $('#videoInput').addEventListener('change', e => {
@@ -1842,11 +1881,103 @@ $('#videoInput').addEventListener('change', e => {
 });
 $('#btnDemo').addEventListener('click', () => {
   useVideo = false;
+  liveVideo = null;
   video.pause();
   $('#sourceChip').textContent = 'DEMO';
   $('#btnDemo').classList.add('on');
   $('#btnVideo').classList.remove('on');
+  liveSync();
 });
+
+/* ---- LSS shows it too: in the app, with LSS plugged in ----
+ * LSS-Settings.exe passes these on over LSS's USB serial port, to
+ * lss-player --live: the settings (as Config.txt has them), and what
+ * plays, the demo or a video of the Videos folder. LSS plays them, and
+ * lights its LEDs, as here. */
+
+/* The settings, as LSS reads them: K=V, no spaces */
+function liveSettings() {
+  return KEYS.map(k => k + '=' + valueOf(k, S)).join(' ');
+}
+
+/* Sends what changed, the settings first: a video starts as they say */
+function liveSend() {
+  clearTimeout(live.timer);
+  live.timer = 0;
+  if (!HOST || !live.on || live.state !== 'ready') return;
+  const settings = liveSettings();
+  if (settings !== live.sentSettings) {
+    live.sentSettings = settings;
+    hostSend({ type: 'live-config', settings });
+  }
+  const src = liveVideo || '';
+  if (src !== live.sentSource) {
+    live.sentSource = src;
+    hostSend({ type: 'live-source', name: src });
+  }
+}
+
+/* Settings a slider changes many times a second go at most every 120 ms;
+ * a new video, straight away */
+function liveSync(soon) {
+  if (!HOST || !live.on || live.state !== 'ready') return;
+  if (soon && (liveVideo || '') === live.sentSource) {
+    if (!live.timer) live.timer = setTimeout(liveSend, 120);
+  } else {
+    liveSend();
+  }
+}
+
+function liveShow() {
+  const b = $('#btnLive');
+  b.classList.toggle('ready', live.state === 'ready');
+  b.classList.toggle('waiting', live.state === 'waiting');
+  b.classList.toggle('on', live.on);
+  $('#liveText').textContent =
+    live.state === 'none' ? 'LSS 未接続' :
+    live.state === 'waiting' ? 'LSS 接続中…' :
+    live.on ? 'LSS に表示中' : 'LSS に表示';
+  b.title =
+    live.state === 'none' ? 'LSS を USB でこのパソコンにつなぐと、ここで選んだ映像と設定を LSS の画面と LED でも確かめられます。' :
+    live.state === 'waiting' ? 'LSS（' + live.port + '）の準備を待っています。' :
+    live.on ? 'LSS（' + live.port + '）の画面と LED に、ここと同じ映像と設定を表示しています。クリックで止めます。' :
+    'クリックすると、LSS（' + live.port + '）の画面と LED にもここと同じ映像と設定を表示します。';
+}
+
+$('#btnLive').addEventListener('click', () => {
+  if (live.state === 'none') {
+    toast('LSS が見つかりません。USB ケーブルでこのパソコンにつなぎ、LSS_VIDEO ドライブとして見えたら、ここに「LSS に表示中」と出ます。', 'bad');
+    return;
+  }
+  live.on = !live.on;
+  localStorage.setItem('lss.live', live.on ? 'on' : 'off');
+  live.sentSettings = live.sentSource = null;
+  if (!live.on && live.state === 'ready') hostSend({ type: 'live-stop' });
+  liveShow();
+  liveSync();
+});
+
+function liveState(state, port) {
+  const was = live.state;
+  live.state = state || 'none';
+  live.port = port || '';
+  /* (Again) ready: LSS has nothing yet */
+  if (live.state !== was) live.sentSettings = live.sentSource = null;
+  liveShow();
+  if (live.state === 'ready' && was !== 'ready') {
+    liveSync();
+    if (live.on) toast('LSS（' + live.port + '）にも表示しています。', 'ok');
+  }
+}
+
+const LIVE_ERRORS = {
+  'error source missing': 'LSS の Videos フォルダにこの動画が見つかりませんでした。コピーが終わってから選び直してください。',
+  'error source play': 'LSS ではこの動画を再生できませんでした（H.264 の mp4 にしてください）。',
+  'error source mount': 'LSS が LSS_VIDEO を読めませんでした。',
+};
+function liveReply(line) {
+  if (LIVE_ERRORS[line]) toast(LIVE_ERRORS[line], 'bad');
+}
 
 /* ---- the app: window buttons, title bar, config.txt through it ---- */
 
@@ -1917,6 +2048,16 @@ if (HOST) {
       case 'state':
         document.documentElement.classList.toggle('maximized', !!m.maximized);
         break;
+      case 'videos':
+        driveVideos = playOrder(m.videos || []);
+        if (!$('#vpick').hidden) showPicker();
+        break;
+      case 'live-state':
+        liveState(m.state, m.port);
+        break;
+      case 'live-reply':
+        liveReply(m.line || '');
+        break;
       case 'confirm-close':
         askClose();
         break;
@@ -1926,7 +2067,7 @@ if (HOST) {
 }
 
 /* For tests */
-window.LSS = { parseConfig, serialize, defaults, load, get state() { return S; }, get text() { return serialize(S, source); } };
+window.LSS = { parseConfig, serialize, defaults, load, drawDemo, DEMO_S, liveSettings, get state() { return S; }, get text() { return serialize(S, source); } };
 
 refresh();
 requestAnimationFrame(loop);

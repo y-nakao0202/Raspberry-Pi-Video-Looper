@@ -4,6 +4,13 @@
 LOG=/run/lss-mode.log
 MODEFILE=/run/lss-mode
 DEVICE=/dev/mmcblk0p3
+LIVE_PIDFILE=/run/lss-live.pid
+PLAYER=/usr/bin/lss-player
+
+# The PC sees the video partition as a USB drive, and a serial port
+# (g_acm_ms): LSS-Settings.exe shows its settings on LSS over it. Only
+# the drive (g_mass_storage) if that cannot be.
+GADGETS="g_acm_ms g_mass_storage"
 
 # Show status on splash screen and log
 report() {
@@ -12,28 +19,61 @@ report() {
         2>/dev/null || true
 }
 
-# Check if mass storage module is loaded
+# The USB gadget module loaded, if any
 gadget_loaded() {
-    grep -q '^g_mass_storage ' /proc/modules
+    for g in $GADGETS; do
+        if grep -q "^$g " /proc/modules; then
+            echo "$g"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+# Loads a USB gadget: the video partition as a drive, and the serial
+# port if it can
+load_gadget() {
+    for g in $GADGETS; do
+        if modprobe "$g" \
+            file="$DEVICE" \
+            removable=1 \
+            ro=0 \
+            stall=0 >> "$LOG" 2>&1; then
+            echo "USB gadget: $g" >> "$LOG"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+# Stops showing the settings of LSS-Settings.exe
+stop_live() {
+    [ -f "$LIVE_PIDFILE" ] || return 0
+
+    kill "$(cat "$LIVE_PIDFILE")" 2>/dev/null || true
+    rm -f "$LIVE_PIDFILE"
 }
 
 # Safely release USB storage
-
-# Safely release USB storage
 release_gadget() {
-    if gadget_loaded; then
+    stop_live
 
-        # Remove only the mass storage module
+    g=$(gadget_loaded)
+    if [ -n "$g" ]; then
+
+        # Remove only the gadget module
         if command -v rmmod >/dev/null 2>&1; then
-            rmmod g_mass_storage >> "$LOG" 2>&1 || true
+            rmmod "$g" >> "$LOG" 2>&1 || true
         else
-            modprobe -r g_mass_storage >> "$LOG" 2>&1 || true
+            modprobe -r "$g" >> "$LOG" 2>&1 || true
         fi
     fi
 
     # Verify that the module is actually gone
-    if gadget_loaded; then
-        echo "ERROR: g_mass_storage still loaded" >> "$LOG"
+    if gadget_loaded >/dev/null; then
+        echo "ERROR: $g still loaded" >> "$LOG"
         return 1
     fi
 
@@ -96,12 +136,7 @@ case "$1" in
         fi
 
         # Try to enable USB storage
-        if ! modprobe g_mass_storage \
-            file="$DEVICE" \
-            removable=1 \
-            ro=0 \
-            stall=0 >> "$LOG" 2>&1; then
-
+        if ! load_gadget; then
             report "USB UNAVAILABLE"
             enter_playback || exit 1
             exit 0
@@ -115,9 +150,15 @@ case "$1" in
             if host_detected; then
                 echo "usb" > "$MODEFILE"
                 report "USB STORAGE MODE"
+
+                # Shows on LSS what LSS-Settings.exe sets, over the
+                # serial port (if there is one)
+                /bin/sh "$PLAYER" --live \
+                    </dev/null >/dev/null 2>&1 &
+                echo "$!" > "$LIVE_PIDFILE"
                 exit 0
             fi
-        
+
             sleep 0.2
             i=$((i + 1))
         done

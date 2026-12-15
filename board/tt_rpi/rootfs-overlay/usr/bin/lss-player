@@ -46,6 +46,23 @@
 #
 #   lss-player          play (S91omxplayer runs it in the background)
 #   lss-player --list   print the videos in playing order
+#   lss-player --live   show what LSS-Settings.exe sets, while LSS is
+#                       connected to the PC (S90usb-storage runs it)
+#
+# --live: LSS-Settings.exe sends lines over the USB serial port
+# (/dev/ttyGS0), and gets a line back for each:
+#   hello                 -> lss 1
+#   config K=V K=V ...    the settings, as in Config.txt -> ok config
+#   source demo           play the demo video (/usr/share/lss/demo.mp4,
+#                         made by tools/demo-video), over and over
+#                         -> ok source
+#   source video NAME     play NAME in the Videos folder -> ok source
+#   stop                  stop the video, LEDs off -> ok stop
+# What cannot be done gets "error <command> <why>" back. The LEDs follow
+# the settings straight away, without stopping; a new fit or rotate
+# starts the video again. The PC has the LSS_VIDEO partition meanwhile:
+# it is mounted read-only only to play a video, a new mount each time,
+# to see the files as they are now.
 
 # The LSS_VIDEO partition: the videos in Videos, the settings in Config.
 # FAT: the names may be in any case.
@@ -61,22 +78,26 @@ LIGHT_BIN=/usr/bin/lss-light
 PLAYLIST=/run/lss-playlist
 LOG=/run/lss-player.log
 
-# Settings from config.txt. The defaults play as without the file.
-FIT=stretch
-ROTATE=0
-ORDER=number
-LIGHT_RING_COLOR=video
-LIGHT_RING_BRIGHTNESS=100
-LIGHT_RING_BALANCE=100,100,100
-LIGHT_RING_AREA=0-50
-LIGHT_RING_LEDS=40
-LIGHT_TAPE_COLOR=video
-LIGHT_TAPE_BRIGHTNESS=100
-LIGHT_TAPE_BALANCE=100,100,100
-LIGHT_TAPE_AREA=50-100
-LIGHT_TAPE_LEDS=56
-LIGHT_TAPE_ORDER=grb
-LIGHT_LIMIT=1000
+# Settings from Config.txt. The defaults play as without the file.
+defaults() {
+    FIT=stretch
+    ROTATE=0
+    ORDER=number
+    LIGHT_RING_COLOR=video
+    LIGHT_RING_BRIGHTNESS=100
+    LIGHT_RING_BALANCE=100,100,100
+    LIGHT_RING_AREA=0-50
+    LIGHT_RING_LEDS=40
+    LIGHT_TAPE_COLOR=video
+    LIGHT_TAPE_BRIGHTNESS=100
+    LIGHT_TAPE_BALANCE=100,100,100
+    LIGHT_TAPE_AREA=50-100
+    LIGHT_TAPE_LEDS=56
+    LIGHT_TAPE_ORDER=grb
+    LIGHT_LIMIT=1000
+}
+
+defaults
 
 NL='
 '
@@ -298,6 +319,18 @@ splash() {
     /usr/bin/psplash-write "$1" 2>/dev/null || true
 }
 
+# lss-light's options for the settings, in LIGHT_OPTS. read_config has
+# checked each: no spaces, nothing a shell would expand.
+light_options() {
+    LIGHT_OPTS="-n $LIGHT_RING_LEDS -c $LIGHT_RING_COLOR"
+    LIGHT_OPTS="$LIGHT_OPTS -b $LIGHT_RING_BRIGHTNESS -w $LIGHT_RING_BALANCE"
+    LIGHT_OPTS="$LIGHT_OPTS -a $LIGHT_RING_AREA"
+    LIGHT_OPTS="$LIGHT_OPTS -t $LIGHT_TAPE_LEDS -C $LIGHT_TAPE_COLOR"
+    LIGHT_OPTS="$LIGHT_OPTS -B $LIGHT_TAPE_BRIGHTNESS -W $LIGHT_TAPE_BALANCE"
+    LIGHT_OPTS="$LIGHT_OPTS -A $LIGHT_TAPE_AREA -o $LIGHT_TAPE_ORDER"
+    LIGHT_OPTS="$LIGHT_OPTS -l $LIGHT_LIMIT"
+}
+
 # Light the LED ring and tape (lss-light): in the colour of the video,
 # a fixed colour, or off (lss-light then turns them off and ends).
 # The video does not wait for it: if it fails, the videos play on.
@@ -309,16 +342,8 @@ start_light() {
         return 0
     fi
 
-    "$LIGHT_BIN" \
-        -n "$LIGHT_RING_LEDS" -c "$LIGHT_RING_COLOR" \
-        -b "$LIGHT_RING_BRIGHTNESS" -w "$LIGHT_RING_BALANCE" \
-        -a "$LIGHT_RING_AREA" \
-        -t "$LIGHT_TAPE_LEDS" -C "$LIGHT_TAPE_COLOR" \
-        -B "$LIGHT_TAPE_BRIGHTNESS" -W "$LIGHT_TAPE_BALANCE" \
-        -A "$LIGHT_TAPE_AREA" \
-        -o "$LIGHT_TAPE_ORDER" \
-        -l "$LIGHT_LIMIT" \
-        </dev/null >/dev/null 2>>"$LOG" &
+    light_options
+    "$LIGHT_BIN" $LIGHT_OPTS </dev/null >/dev/null 2>>"$LOG" &
     LIGHT_PID=$!
 }
 
@@ -625,8 +650,288 @@ next_name() {
     done
 }
 
+# omxplayer's options for the settings, in OMX_OPTS
+omx_options() {
+    OMX_OPTS="--aspect-mode $FIT"
+
+    # The display has no speakers: do not decode the audio at all
+    OMX_OPTS="$OMX_OPTS --aidx=-1"
+
+    # No keyboard, no on-screen text: omxplayer starts faster without
+    # them
+    OMX_OPTS="$OMX_OPTS --no-keys --no-osd"
+
+    # rotate=0 passes nothing, so that a video's own rotation (from a
+    # phone, for example) still applies
+    [ "$ROTATE" = 0 ] || OMX_OPTS="$OMX_OPTS --orientation $ROTATE"
+}
+
+# --live: what LSS-Settings.exe sets, shown on LSS
+
+LIVE_DIR=/run/lss-live
+LIVE_TTY=/dev/ttyGS0
+LIVE_FIFO=$LIVE_DIR/light
+DEMO=/usr/share/lss/demo.mp4
+DEVICE=/dev/mmcblk0p3
+
+# The log of --live is kept short: the settings come many times a second
+# while a slider moves
+LIVE_LOG_MAX=262144
+
+# What plays (a file), or empty
+SOURCE=
+
+live_reply() {
+    printf '%s\n' "$*" >&3
+}
+
+live_unmount() {
+    grep -q " $VIDEO_ROOT " /proc/mounts || return 0
+    umount "$VIDEO_ROOT" 2>>"$LOG"
+}
+
+# A new mount, to see the files as the PC left them
+live_mount() {
+    live_unmount
+    mount -t vfat -o ro,utf8 "$DEVICE" "$VIDEO_ROOT" 2>>"$LOG"
+}
+
+live_kill_video() {
+    [ -n "$OMX_PID" ] || return 0
+
+    kill "$OMX_PID" 2>/dev/null
+    wait "$OMX_PID" 2>/dev/null
+    OMX_PID=
+}
+
+# The LEDs as the settings say while a video plays, off otherwise.
+# lss-light keeps running, and takes each new setting from its fifo.
+live_light() {
+    [ -x "$LIGHT_BIN" ] || return 0
+
+    light_options
+    [ -n "$SOURCE" ] || LIGHT_OPTS="$LIGHT_OPTS -c off -C off"
+
+    if [ -n "$LIGHT_PID" ] && kill -0 "$LIGHT_PID" 2>/dev/null; then
+        printf '%s\n' "$LIGHT_OPTS" >&4
+        return 0
+    fi
+
+    # (Again:) a new fifo, with nothing left in it
+    LIGHT_PID=
+    rm -f "$LIVE_FIFO"
+    mkfifo "$LIVE_FIFO" || return 0
+    command exec 4<>"$LIVE_FIFO" || return 0
+
+    "$LIGHT_BIN" -u "$LIVE_FIFO" $LIGHT_OPTS \
+        </dev/null >/dev/null 2>>"$LOG" 3<&- 4<&- &
+    LIGHT_PID=$!
+}
+
+# Plays SOURCE over and over, with the settings. Fails if omxplayer ends
+# straight away: it cannot play it.
+live_play() {
+    live_kill_video
+
+    # The demo is made for the screen: as on LSS-Settings.exe's screen,
+    # fit and rotate do not change it
+    if [ "$SOURCE" = "$DEMO" ]; then
+        fit=$FIT rotate=$ROTATE
+        FIT=stretch ROTATE=0
+        omx_options
+        FIT=$fit ROTATE=$rotate
+    else
+        omx_options
+    fi
+
+    # -b: black around the video (letterbox), not the screen behind it.
+    # The layer is that of the first video when playing.
+    /usr/bin/omxplayer --loop -b $OMX_OPTS --layer 99999999 --win "$WIN" \
+        "$SOURCE" </dev/null >/dev/null 2>&1 3<&- 4<&- &
+    OMX_PID=$!
+
+    i=0
+    while [ "$i" -lt 10 ]; do
+        if ! kill -0 "$OMX_PID" 2>/dev/null; then
+            wait "$OMX_PID" 2>/dev/null
+            OMX_PID=
+            return 1
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+live_stop() {
+    live_kill_video
+    live_unmount
+    SOURCE=
+}
+
+# source demo | source video NAME
+live_source() {
+    live_stop
+
+    case "$1" in
+        demo)
+            file=$DEMO
+            ;;
+        video)
+            case "$2" in
+                '' | */* | .*)
+                    live_reply "error source name"
+                    live_light
+                    return ;;
+            esac
+
+            if ! live_mount; then
+                live_reply "error source mount"
+                live_light
+                return
+            fi
+            file=$VIDEO_DIR/$2
+            ;;
+    esac
+
+    if [ ! -f "$file" ]; then
+        live_unmount
+        live_reply "error source missing"
+        live_light
+        return
+    fi
+
+    SOURCE=$file
+    if live_play; then
+        log "live: playing $SOURCE"
+        live_reply "ok source"
+    else
+        log "live: cannot play $SOURCE"
+        live_stop
+        live_reply "error source play"
+    fi
+
+    live_light
+}
+
+# config K=V K=V ...: the settings, from the defaults, as from Config.txt
+live_config() {
+    if [ "$(wc -c < "$LOG")" -gt "$LIVE_LOG_MAX" ]; then
+        : > "$LOG"
+    fi
+
+    was="$FIT $ROTATE"
+
+    # Values have no spaces: a setting a line
+    printf '%s\n' "$1" | tr ' ' '\n' > "$CONFIG"
+    defaults
+    read_config
+
+    # The video turns, or fits otherwise: start it again so. Again too
+    # if it ended.
+    if [ -n "$SOURCE" ] && {
+        { [ "$SOURCE" != "$DEMO" ] && [ "$FIT $ROTATE" != "$was" ]; } ||
+        ! kill -0 "$OMX_PID" 2>/dev/null; } && ! live_play; then
+        log "live: cannot play $SOURCE"
+        live_stop
+    fi
+
+    live_light
+    live_reply "ok config"
+}
+
+live_line() {
+    case "$1" in
+        hello)
+            live_reply "lss 1" ;;
+        "config "*)
+            live_config "${1#config }" ;;
+        "source demo")
+            live_source demo ;;
+        "source video "*)
+            live_source video "${1#source video }" ;;
+        stop)
+            live_stop
+            live_light
+            live_reply "ok stop" ;;
+        "")
+            ;;
+        *)
+            live_reply "error unknown" ;;
+    esac
+}
+
+live_end() {
+    live_stop
+    stop_light
+    stop_bus
+    exit 0
+}
+
+live() {
+    LOG=/run/lss-live.log
+    CONFIG=$LIVE_DIR/Config.txt
+    CR=$(printf '\r')
+
+    : > "$LOG"
+    mkdir -p "$LIVE_DIR"
+
+    # The serial port comes with the USB gadget g_acm_ms. Without it
+    # (g_mass_storage), there is nothing to do.
+    i=0
+    while [ ! -c "$LIVE_TTY" ]; do
+        if [ "$i" -ge 25 ]; then
+            log "live: no $LIVE_TTY"
+            exit 0
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+
+    trap '' HUP
+    trap live_end TERM INT
+
+    OMX_PID=
+    LIGHT_PID=
+    BUS_PID=
+
+    # As when playing: omxplayer looks for a DBus bus
+    start_bus
+
+    log "live: waiting on $LIVE_TTY"
+
+    # The port ends when the PC goes (hang up): open it again, and wait
+    while :; do
+        if command exec 3<>"$LIVE_TTY"; then
+            stty raw -echo <&3 2>>"$LOG"
+
+            # read fails on a signal too (a child ended): only when it
+            # fails over and over has the PC gone
+            fails=0
+            while [ "$fails" -lt 5 ]; do
+                if IFS= read -r line <&3; then
+                    fails=0
+                    live_line "${line%"$CR"}"
+                else
+                    fails=$((fails + 1))
+                    sleep 0.2
+                fi
+            done
+
+            exec 3<&-
+            log "live: $LIVE_TTY closed"
+        fi
+
+        sleep 1
+    done
+}
+
 if [ "$1" = "--list" ]; then
     list_videos
+    exit 0
+fi
+
+if [ "$1" = "--live" ]; then
+    live
     exit 0
 fi
 
@@ -635,18 +940,7 @@ trap '' HUP
 trap stop TERM INT
 
 read_config
-
-OMX_OPTS="--aspect-mode $FIT"
-
-# The display has no speakers: do not decode the audio at all
-OMX_OPTS="$OMX_OPTS --aidx=-1"
-
-# No keyboard, no on-screen text: omxplayer starts faster without them
-OMX_OPTS="$OMX_OPTS --no-keys --no-osd"
-
-# rotate=0 passes nothing, so that a video's own rotation (from a
-# phone, for example) still applies
-[ "$ROTATE" != 0 ] && OMX_OPTS="$OMX_OPTS --orientation $ROTATE"
+omx_options
 
 # The video playing
 OMX_PID=

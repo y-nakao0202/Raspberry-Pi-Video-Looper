@@ -12,6 +12,7 @@
 - LED リング（WS2812B）と LED テープを、再生中の動画の色か指定した色で光らせる
 - PC に USB でつなぐと USB メモリとして見え、動画を差し替えられる
 - 再生と LED の設定は、設定画面でも変えられる。Windows ではアプリ（`LSS-Settings.exe`）、Mac などではブラウザ（`settings.html`）で開く。LED の光り方をその場でプレビューできる
+- `LSS-Settings.exe` で設定している間は、LSS の画面と LED にも同じ映像と設定を映して確かめられる（USB でつないだまま）
 - ネットワーク機能なし
 - 再生中は SD カードに何も書き込まない（電源を抜いて終わらせても安全）
 
@@ -120,6 +121,7 @@ omxplayer は1回の起動で1本の動画しか再生できず、起動には P
   - ウィンドウには枠もアドレスバーもなく、タイトルバー（ドラッグで移動、ダブルクリックで最大化）と最小化・最大化・閉じるボタンを、設定画面の中に描いています。縁をドラッグすると大きさを変えられます。アイコンも LSS のものです。
   - 保存していない変更があるまま閉じようとすると、保存するかどうかを聞きます。
   - 「動画で試す」で、`Videos` フォルダの動画を再生順の一覧から選べます。
+  - **LSS に表示:** LSS を USB でつないでいると、プレビューと同じ映像と設定を LSS の画面と LED にも映します（下の「LSS に表示」）。
   - 中身は `settings.html` をそのまま表示するアプリです（[`tools/lss-settings`](tools/lss-settings)、C#、.NET Framework 4.8 と WebView2。どちらも Windows 10 / 11 に入っています）。WebView2 のライブラリは exe の中に入れてあり、ファイルは1つです。動かすときに `%LOCALAPPDATA%\LSS\Settings` を作業用に使い、ドライブに書き込むのは、保存するときの `Config.txt` だけです。
   - WebView2 ランタイムがない PC では、ブラウザで `settings.html` を開きます。
   - 署名のないアプリなので、PC の設定によっては Windows に止められることがあります（Smart App Control など）。そのときは `settings.html` をブラウザで使ってください。
@@ -131,6 +133,18 @@ omxplayer は1回の起動で1本の動画しか再生できず、起動には P
   - 「動画で試す」で `Videos` フォルダの動画を選ぶと、合わせ方と回転もその動画で確かめられます（ブラウザで再生できる形式のみ）。
   - 画面上の色を取る範囲（HALO / ABYSS の帯）は、ドラッグして動かせます。
 - 文字コードは UTF-8 で保存します（Shift_JIS のファイルも読めます）。改行コード（CRLF / LF）は元のファイルに合わせます。
+
+#### LSS に表示（`LSS-Settings.exe`）
+
+LSS を USB で PC につないでいる間（`USB STORAGE MODE`）、`LSS-Settings.exe` で選んでいる映像と設定を、LSS の画面と HALO・ABYSS にも映します。保存しなくても、変えたそばから LSS に出ます。
+
+- プレビューの上の「LSS に表示中」が緑に光っている間は、LSS に映しています。押すと止め、もう一度押すと再開します（この選択は次に開いたときも残ります）。LSS が見つからない間は「LSS 未接続」です。
+- 「デモ映像」のときは LSS でもデモ映像（70 秒でひと回り）を、「動画で試す」で選んだときは LSS の `Videos` フォルダのその動画を、くり返し再生します。デモ映像には、合わせ方と回転は効きません（プレビューと同じ）。
+- 明るさや色などは LED にすぐ反映します。合わせ方と回転を変えると、動画を最初から再生し直します。
+- `LSS-Settings.exe` を閉じると、LSS は `USB STORAGE MODE` の画面に戻り、LED は消えます。
+- `Config.txt` は書き換えません。LSS に残すには「保存」し、Pi を USB 電源につなぎ直します。
+- しくみ: USB でつないでいる間、LSS は USB メモリと USB シリアルポートを兼ねます（USB ガジェット `g_acm_ms`。Windows 10 / 11 は標準のドライバーで COM ポートとして認識します）。`LSS-Settings.exe` はこのポートを探し、設定と映像の選択を1行ずつ送ります。LSS 側では `lss-player --live` が受け取り、omxplayer と `lss-light`（設定を止めずに受け取る `-u`）を動かします。動画を再生するときだけ `LSS_VIDEO` を読み取り専用でマウントし（毎回マウントし直して、PC からコピーしたばかりの動画も見えるようにします）、LSS からは何も書き込みません。
+- USB シリアルを使えない場合は、これまでどおり USB メモリとしてだけ動きます（`g_mass_storage`）。
 
 ### 再生設定（`Config/Config.txt`）
 
@@ -333,7 +347,7 @@ make -C buildroot
 - **カーネルの機能:** Raspberry Pi の標準設定（`bcmrpi_defconfig`）に、`board/tt_rpi/linux-lss.config` を重ねています（`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`）。
   - 標準設定は、Pi につなぐかもしれないあらゆる機器のために、約1,700の機能をモジュールとして作ります。カーネルのビルドだけで 26〜35分かかっていました。
   - LSS で使わない分野を外しています: サウンド、カメラ・テレビチューナー・V4L2、KMS（vc4）、Wi-Fi、Bluetooth、パケットフィルタなどのネットワーク機能、USB のホスト側の機器（USB メモリ、キーボードなど）、入力機器、センサー、RTC、ext4・vfat 以外のファイルシステム。
-  - 使う機能は残しています: SD カード、ext4、vfat（`nls_utf8` は組み込み）、フレームバッファとコンソール、VCHIQ とメールボックス（omxplayer、lss-light）、`/dev/mem`、シリアルコンソール、USB ガジェット（`dwc2`、`g_mass_storage`）。
+  - 使う機能は残しています: SD カード、ext4、vfat（`nls_utf8` は組み込み）、フレームバッファとコンソール、VCHIQ とメールボックス（omxplayer、lss-light）、`/dev/mem`、シリアルコンソール、USB ガジェット（`dwc2`、`g_acm_ms`、`g_mass_storage`）。
   - 機器や機能を足すときは、このファイルから該当する行を消してください。
 
 ## シリアルコンソール
@@ -355,11 +369,12 @@ root のパスワードは `root` です。
 | `board/tt_rpi/Readme.txt` | 動画領域に入る利用者向けの説明 |
 | `board/tt_rpi/video-config.txt` | 動画領域に入る再生設定（`Config.txt`）の初期ファイル |
 | `board/tt_rpi/settings.html` | 動画領域に入る設定画面。PC のブラウザで `Config.txt` を編集する |
-| `tools/lss-settings/` | 設定画面を専用ウィンドウで開く Windows アプリ（`LSS-Settings.exe`）。ビルドで作り、動画領域に入れる。アイコンは `make-icon.py` で描く |
+| `tools/lss-settings/` | 設定画面を専用ウィンドウで開く Windows アプリ（`LSS-Settings.exe`）。ビルドで作り、動画領域に入れる。アイコンは `make-icon.py` で描く。`LiveLink.cs` が LSS の USB シリアルポートに設定を送る |
+| `tools/demo-video/make-demo.js` | 設定画面のデモ映像から、LSS で流すデモ動画（`/usr/share/lss/demo.mp4`）を作る |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash` | 起動画面の表示 |
-| `board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage` | USB ストレージモードと再生モードの判定 |
+| `board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage` | USB ストレージモードと再生モードの判定。USB ストレージモードでは `lss-player --live` も起動する |
 | `board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer` | 動画領域のマウントと、再生の開始 |
-| `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順（またはランダム）に再生し、再生できない動画を飛ばす。`Config.txt` を読む |
+| `board/tt_rpi/rootfs-overlay/usr/bin/lss-player` | 動画を番号順（またはランダム）に再生し、再生できない動画を飛ばす。`Config.txt` を読む。`--live` で `LSS-Settings.exe` の設定を LSS に映す |
 | `board/tt_rpi/rootfs-overlay/etc/fstab` | 各領域のマウント設定（読み取り専用） |
 | `external/` | LSS 独自の Buildroot パッケージ（`BR2_EXTERNAL`） |
 | `external/package/lss-light/src/lss-light.c` | LED リングとテープを、画面の色や指定の色で光らせる |
