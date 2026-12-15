@@ -301,6 +301,11 @@ make -C buildroot
 - **起動画面の色:** 背景やバーの色は `board/tt_rpi/patches/psplash/` のパッチで決めています。
 - **omxplayer:** `board/tt_rpi/patches/omxplayer/` のパッチで `--start-paused` を加えています（「動画の切り替え」）。
 - **画面の解像度:** `board/tt_rpi/post-image.sh` の `hdmi_timings` と、`board/tt_rpi/rootfs-overlay/usr/bin/lss-player` の `WIN=0,0,440,1920` を合わせて変更します。
+- **カーネルの機能:** Raspberry Pi の標準設定（`bcmrpi_defconfig`）に、`board/tt_rpi/linux-lss.config` を重ねています（`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`）。
+  - 標準設定は、Pi につなぐかもしれないあらゆる機器のために、約1,700の機能をモジュールとして作ります。カーネルのビルドだけで 26〜35分かかっていました。
+  - LSS で使わない分野を外しています: サウンド、カメラ・テレビチューナー・V4L2、KMS（vc4）、Wi-Fi、Bluetooth、パケットフィルタなどのネットワーク機能、USB のホスト側の機器（USB メモリ、キーボードなど）、入力機器、センサー、RTC、ext4・vfat 以外のファイルシステム。
+  - 使う機能は残しています: SD カード、ext4、vfat（`nls_utf8` は組み込み）、フレームバッファとコンソール、VCHIQ とメールボックス（omxplayer、lss-light）、`/dev/mem`、シリアルコンソール、USB ガジェット（`dwc2`、`g_mass_storage`）。
+  - 機器や機能を足すときは、このファイルから該当する行を消してください。
 
 ## シリアルコンソール
 
@@ -317,6 +322,7 @@ root のパスワードは `root` です。
 | `configs/rpi0w_tt_defconfig` | Buildroot の設定（Pi Zero W 用） |
 | `board/tt_rpi/post-image.sh` | `config.txt` と `cmdline.txt` を作り、SD イメージを組み立てる |
 | `board/tt_rpi/genimage0.cfg` | SD カードのパーティション構成 |
+| `board/tt_rpi/linux-lss.config` | カーネル設定の差分。使わない機能を外す |
 | `board/tt_rpi/Readme.txt` | 動画領域に入る利用者向けの説明 |
 | `board/tt_rpi/video-config.txt` | 動画領域に入る再生設定（`config.txt`）の初期ファイル |
 | `board/tt_rpi/settings.html` | 動画領域に入る設定画面。PC のブラウザで `config.txt` を編集する |
