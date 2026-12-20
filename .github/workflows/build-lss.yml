@@ -10,44 +10,102 @@ jobs:
     steps:
       - name: Checkout LSS fork
         uses: actions/checkout@v4
+      # Removing whole folders is quick; removing apt packages and docker
+      # images took minutes, and the space is not needed
       - name: Free space for Buildroot
         uses: jlumbroso/free-disk-space@main
         with:
           android: true
-          dotnet: true
+          dotnet: false
           haskell: true
-          large-packages: true
-          docker-images: true
+          large-packages: false
+          docker-images: false
           tool-cache: false
           swap-storage: false
+      # Only what Buildroot needs that the runner may lack. No multilib,
+      # subversion or ncurses (menuconfig): they were most of a 164 MB
+      # download, which once took 41 minutes from a slow mirror.
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            build-essential git subversion bc zip unzip cpio rsync wget curl \
-            libncurses-dev zlib1g-dev gawk flex bison gettext libssl-dev \
-            gcc-multilib g++-multilib pkg-config file patch python3 \
-            autoconf automake libtool
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential git bc zip unzip cpio rsync wget curl \
+            zlib1g-dev gawk flex bison gettext libssl-dev \
+            pkg-config file patch python3 autoconf automake libtool
+          echo "CPUs: $(nproc)"
+          df -h /
       - name: Checkout Buildroot 2021.11 and board config
         run: |
           git clone --depth 1 --branch 2021.11 https://github.com/buildroot/buildroot.git buildroot
           cp -a board/tt_rpi buildroot/board/tt_rpi
           cp configs/rpi0w_tt_defconfig buildroot/configs/rpi0w_tt_defconfig
+      - name: Set up .NET for the settings app
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build the settings app (LSS-Settings.exe, for Windows)
+        run: |
+          dotnet build tools/lss-settings -c Release -nologo
+          cp tools/lss-settings/bin/Release/net48/LSS-Settings.exe buildroot/board/tt_rpi/LSS-Settings.exe
+      # The sources Buildroot downloads (dl/, BR2_DL_DIR): 12-24 minutes of
+      # downloads otherwise. Keyed on what decides them; an older set is
+      # used too, and only what is missing is downloaded.
+      - name: Restore Buildroot downloads
+        id: dl
+        uses: actions/cache/restore@v4
+        with:
+          path: dl
+          key: dl-${{ hashFiles('configs/rpi0w_tt_defconfig', 'external/**/*.mk', 'board/tt_rpi/patches/**') }}
+          restore-keys: dl-
+      # The compiler cache (BR2_CCACHE_DIR): each build starts from the last
+      # one's, and saves its own
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: buildroot0-ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-
       - name: Set LSS init script permissions
         run: |
           chmod 755 buildroot/board/tt_rpi/rootfs-overlay/etc/init.d/S02psplash
           chmod 755 buildroot/board/tt_rpi/rootfs-overlay/etc/init.d/S90usb-storage
           chmod 755 buildroot/board/tt_rpi/rootfs-overlay/etc/init.d/S91omxplayer
+      # No -j: with one, Buildroot leaves the packages to that many jobs in
+      # all (it was -j2). Without, each package builds with as many jobs as
+      # the runner has CPUs, plus one.
       - name: Build firmware and psplash
         run: |
-          make -C buildroot rpi0w_tt_defconfig
-          make -C buildroot -j2
+          make -C buildroot BR2_EXTERNAL="$GITHUB_WORKSPACE/external" rpi0w_tt_defconfig
+          make -C buildroot
       - name: Compress bootable image
         run: |
-          xz -T 2 -2 -k buildroot/output/images/sdcard.img
+          xz -T 0 -2 -k buildroot/output/images/sdcard.img
       - name: Upload image
         uses: actions/upload-artifact@v4
         with:
           name: lss-pi-zero-image
           path: buildroot/output/images/sdcard.img.xz
           retention-days: 7
+      # After the image is up: the caches, for the next build, even if
+      # this one failed
+      - name: Compiler cache use, disk space
+        if: always()
+        run: |
+          CCACHE_DIR="$GITHUB_WORKSPACE/buildroot0-ccache" BR_CACHE_DIR="$GITHUB_WORKSPACE/buildroot0-ccache" \
+            buildroot/output/host/bin/ccache -s || true
+          du -sh dl buildroot0-ccache buildroot/output 2>/dev/null || true
+          df -h /
+      - name: Save compiler cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: buildroot0-ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save Buildroot downloads
+        if: always() && steps.dl.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: dl
+          key: dl-${{ hashFiles('configs/rpi0w_tt_defconfig', 'external/**/*.mk', 'board/tt_rpi/patches/**') }}

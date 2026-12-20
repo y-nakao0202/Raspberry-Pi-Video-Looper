@@ -1,0 +1,9 @@
+config BR2_PACKAGE_RPI_WS281X
+	bool "rpi-ws281x"
+	depends on BR2_arm || BR2_aarch64
+	help
+	  Library to drive WS281x (NeoPixel) LEDs from a Raspberry Pi
+	  through PWM and DMA. Only the static library and its headers
+	  are installed, to staging.
+
+	  https://github.com/jgarff/rpi_ws281x

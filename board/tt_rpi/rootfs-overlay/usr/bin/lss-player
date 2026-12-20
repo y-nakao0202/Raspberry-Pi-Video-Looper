@@ -1,0 +1,1125 @@
+#!/bin/sh
+#
+# Play the videos in /video/Videos (the LSS_VIDEO partition's Videos
+# folder) in the order of their number, over and over.
+#
+# A video is a file whose name starts with a number and ends in .mp4,
+# such as 01_intro.mp4. Gaps in the numbers do not matter. Files with
+# the same number play in name order.
+#
+# A video that omxplayer cannot start is skipped, and left out until the
+# next boot. When only one video can be played, it loops without a gap.
+# Otherwise the next video is started while one plays, and waits paused
+# on its first frame under it, so that it follows with no black screen.
+#
+# /video/Config/Config.txt, if present, sets how the videos play:
+#   fit=stretch|fill|letterbox    --aspect-mode (default: stretch)
+#   rotate=0|90|180|270           --orientation, clockwise (default: 0)
+#   order=number|random           playing order (default: number)
+#   light_ring_color=video|rainbow|off|#RRGGBB
+#                                 LED ring (GPIO18): the video's colour,
+#                                 a turning rainbow, off, or a fixed
+#                                 colour (default: video)
+#   light_ring_brightness=1-100   LED ring brightness in % (default: 100)
+#   light_ring_area=FROM-TO       part of the screen the ring takes the
+#                                 video's colour from: % of the height,
+#                                 from the top (default: 0-50, top half)
+#   light_ring_balance=R,G,B      LED ring colour balance: red, green and
+#                                 blue in %, each 0-100, to match the
+#                                 tape (default: 100,100,100)
+#   light_ring_leds=0-300         LEDs on the ring, 0 for no ring
+#                                 (default: 40)
+#   light_tape_color=video|rainbow|off|#RRGGBB
+#                                 LED tape (GPIO13), as the ring
+#                                 (default: video)
+#   light_tape_brightness=1-100   LED tape brightness in % (default: 100)
+#   light_tape_area=FROM-TO       as the ring (default: 50-100, bottom
+#                                 half)
+#   light_tape_balance=R,G,B      LED tape colour balance, as the ring
+#   light_tape_leds=0-300         LEDs on the tape, 0 for no tape
+#                                 (default: 56)
+#   light_tape_order=grb|rgb|brg|bgr|gbr|rbg
+#                                 colour order of the tape (default: grb)
+#   light_limit=100-2400          LED current limit in mA, ring and tape
+#                                 together (default: 1000)
+# Lines that cannot be read are ignored, and logged to /run/lss-player.log.
+#
+# Whether the ring (HALO) and the tape (ABYSS) are plugged in is read from
+# their detect lines: GPIO23 and GPIO19, inputs pulled up (config.txt of
+# the firmware). An LED's plug ties its line to GND: low, plugged in. One
+# that is not plugged in gets no LEDs (as light_*_leds=0).
+#
+#   lss-player          play (S91omxplayer runs it in the background)
+#   lss-player --list   print the videos in playing order
+#   lss-player --live   show what LSS-Settings.exe sets, while LSS is
+#                       connected to the PC (S90usb-storage runs it)
+#
+# --live: LSS-Settings.exe sends lines over the USB serial port
+# (/dev/ttyGS0), and gets a line back for each:
+#   hello                 -> lss 1
+#   leds                  which LEDs are plugged in, read again now
+#                         -> leds ring=1|0 tape=1|0
+#   config K=V K=V ...    the settings, as in Config.txt -> ok config
+#   source demo           play the demo video (/usr/share/lss/demo.mp4,
+#                         made by tools/demo-video), over and over
+#                         -> ok source
+#   source video NAME     play NAME in the Videos folder -> ok source
+#   stop                  stop the video, LEDs off -> ok stop
+# What cannot be done gets "error <command> <why>" back. The LEDs follow
+# the settings straight away, without stopping; a new fit or rotate
+# starts the video again. The PC has the LSS_VIDEO partition meanwhile:
+# it is mounted read-only only to play a video, a new mount each time,
+# to see the files as they are now.
+
+# The LSS_VIDEO partition: the videos in Videos, the settings in Config.
+# FAT: the names may be in any case.
+VIDEO_ROOT=/video
+VIDEO_DIR=$VIDEO_ROOT/Videos
+WIN=0,0,440,1920
+
+# A video that fails within this many seconds could not be started
+START_TIME=5
+
+CONFIG=$VIDEO_ROOT/Config/Config.txt
+LIGHT_BIN=/usr/bin/lss-light
+PLAYLIST=/run/lss-playlist
+LOG=/run/lss-player.log
+
+# Settings from Config.txt. The defaults play as without the file.
+defaults() {
+    FIT=stretch
+    ROTATE=0
+    ORDER=number
+    LIGHT_RING_COLOR=video
+    LIGHT_RING_BRIGHTNESS=100
+    LIGHT_RING_BALANCE=100,100,100
+    LIGHT_RING_AREA=0-50
+    LIGHT_RING_LEDS=40
+    LIGHT_TAPE_COLOR=video
+    LIGHT_TAPE_BRIGHTNESS=100
+    LIGHT_TAPE_BALANCE=100,100,100
+    LIGHT_TAPE_AREA=50-100
+    LIGHT_TAPE_LEDS=56
+    LIGHT_TAPE_ORDER=grb
+    LIGHT_LIMIT=1000
+}
+
+defaults
+
+NL='
+'
+TAB=$(printf '\t')
+
+# Videos that could not be started, one per line
+BAD_LIST=$NL
+
+# 1 while the boot screen (psplash) is still up
+SPLASH=1
+
+OMX_PID=
+LIGHT_PID=
+
+list_videos() {
+    for path in "$VIDEO_DIR"/[0-9]*; do
+        [ -f "$path" ] || continue
+
+        name=${path##*/}
+
+        case "$name" in
+            *.[mM][pP]4) ;;
+            *) continue ;;
+        esac
+
+        # Sort key: the leading number
+        printf '%s\t%s\n' "${name%%[!0-9]*}" "$name"
+    done | sort -t "$TAB" -k1,1n -k2 | cut -f2-
+}
+
+log() {
+    echo "$*" >> "$LOG"
+}
+
+# True if $1 is a whole number from $2 to $3
+in_range() {
+    case "$1" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+
+    # At most 4 digits, so that test can compare it
+    [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
+}
+
+# True if $1 is video, rainbow, off or a colour code RRGGBB (in lower
+# case)
+is_colour() {
+    case "$1" in
+        video | rainbow | off | \
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+            return 0 ;;
+    esac
+
+    return 1
+}
+
+# True if $1 is a colour balance R,G,B: three whole numbers from 0 to 100
+is_balance() {
+    case "$1" in
+        *,*,*) ;;
+        *) return 1 ;;
+    esac
+
+    rest=${1#*,}
+    in_range "${1%%,*}" 0 100 && in_range "${rest%%,*}" 0 100 &&
+        in_range "${rest#*,}" 0 100
+}
+
+# True if $1 is a part of the screen FROM-TO: whole numbers, with
+# 0 <= FROM < TO <= 100
+is_area() {
+    case "$1" in
+        *-*) ;;
+        *) return 1 ;;
+    esac
+
+    in_range "${1%%-*}" 0 99 && in_range "${1#*-}" 1 100 &&
+        [ "${1%%-*}" -lt "${1#*-}" ]
+}
+
+read_config() {
+    [ -f "$CONFIG" ] || return 0
+
+    bom=$(printf '\357\273\277')
+
+    # Made on Windows: CR LF line ends, maybe a UTF-8 BOM.
+    # Spaces and upper/lower case do not matter.
+    while IFS= read -r line; do
+        line=${line#"$bom"}
+
+        # A colour code starts with #, which is not a comment there
+        case "$line" in
+            light_ring_color=\#* | light_tape_color=\#*)
+                line=${line%%=*}=${line#*=#} ;;
+        esac
+
+        line=${line%%#*}
+
+        [ -n "$line" ] || continue
+
+        case "$line" in
+            fit=stretch | fit=fill | fit=letterbox)
+                FIT=${line#*=} ;;
+            rotate=0 | rotate=90 | rotate=180 | rotate=270)
+                ROTATE=${line#*=} ;;
+            order=number | order=random)
+                ORDER=${line#*=} ;;
+            light_ring_color=*)
+                if is_colour "${line#*=}"; then
+                    LIGHT_RING_COLOR=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_ring_brightness=*)
+                if in_range "${line#*=}" 1 100; then
+                    LIGHT_RING_BRIGHTNESS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_ring_balance=*)
+                if is_balance "${line#*=}"; then
+                    LIGHT_RING_BALANCE=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_ring_area=*)
+                if is_area "${line#*=}"; then
+                    LIGHT_RING_AREA=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_ring_leds=*)
+                if in_range "${line#*=}" 0 300; then
+                    LIGHT_RING_LEDS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_color=*)
+                if is_colour "${line#*=}"; then
+                    LIGHT_TAPE_COLOR=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_brightness=*)
+                if in_range "${line#*=}" 1 100; then
+                    LIGHT_TAPE_BRIGHTNESS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_balance=*)
+                if is_balance "${line#*=}"; then
+                    LIGHT_TAPE_BALANCE=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_area=*)
+                if is_area "${line#*=}"; then
+                    LIGHT_TAPE_AREA=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_leds=*)
+                if in_range "${line#*=}" 0 300; then
+                    LIGHT_TAPE_LEDS=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            light_tape_order=grb | light_tape_order=rgb | \
+            light_tape_order=brg | light_tape_order=bgr | \
+            light_tape_order=gbr | light_tape_order=rbg)
+                LIGHT_TAPE_ORDER=${line#*=} ;;
+            light_limit=*)
+                if in_range "${line#*=}" 100 2400; then
+                    LIGHT_LIMIT=${line#*=}
+                else
+                    log "config.txt: ignored: $line"
+                fi ;;
+            *)
+                log "config.txt: ignored: $line" ;;
+        esac
+    done <<CONFIG_EOF
+$(tr -d '\r \t' < "$CONFIG" | tr 'A-Z' 'a-z')
+CONFIG_EOF
+
+    log "config.txt: fit=$FIT rotate=$ROTATE order=$ORDER" \
+        "light_ring_color=$LIGHT_RING_COLOR" \
+        "light_ring_brightness=$LIGHT_RING_BRIGHTNESS" \
+        "light_ring_balance=$LIGHT_RING_BALANCE" \
+        "light_ring_area=$LIGHT_RING_AREA" \
+        "light_ring_leds=$LIGHT_RING_LEDS" \
+        "light_tape_color=$LIGHT_TAPE_COLOR" \
+        "light_tape_brightness=$LIGHT_TAPE_BRIGHTNESS" \
+        "light_tape_balance=$LIGHT_TAPE_BALANCE" \
+        "light_tape_area=$LIGHT_TAPE_AREA" \
+        "light_tape_leds=$LIGHT_TAPE_LEDS" \
+        "light_tape_order=$LIGHT_TAPE_ORDER light_limit=$LIGHT_LIMIT"
+}
+
+# Shuffle the lines of stdin. Seeded from /dev/urandom: the Pi has no
+# clock, so the time is about the same at every boot.
+shuffle() {
+    seed=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')
+
+    awk -v seed="${seed:-1}" '
+        BEGIN { srand(seed) }
+        { printf "%d\t%s\n", rand() * 1000000000, $0 }
+    ' | sort -n | cut -f2-
+}
+
+is_bad() {
+    case "$BAD_LIST" in
+        *"$NL$1$NL"*) return 0 ;;
+    esac
+
+    return 1
+}
+
+splash() {
+    /usr/bin/psplash-write "$1" 2>/dev/null || true
+}
+
+# The LEDs' detect lines: low when an LED's plug is in
+RING_DETECT_GPIO=23
+TAPE_DETECT_GPIO=19
+GPIO_SYS=/sys/class/gpio
+
+# 1 if plugged in. Until read, or if the lines cannot be read: 1, as
+# without them.
+RING_FOUND=1
+TAPE_FOUND=1
+
+# Line $1 (BCM number) through sysfs. Succeeds if it is low (plugged in),
+# fails with 1 if high, with 2 if it cannot be read.
+detect_line() {
+    if [ -z "$GPIO_BASE" ]; then
+        # The SoC's own GPIOs, wherever the kernel numbers them from
+        for chip in "$GPIO_SYS"/gpiochip*; do
+            [ "$(cat "$chip/label" 2>/dev/null)" = pinctrl-bcm2835 ] || continue
+            GPIO_BASE=$(cat "$chip/base")
+            break
+        done
+        [ -n "$GPIO_BASE" ] || GPIO_BASE=0
+    fi
+
+    n=$((GPIO_BASE + $1))
+    pin=$GPIO_SYS/gpio$n
+    [ -d "$pin" ] || echo "$n" > "$GPIO_SYS/export" 2>/dev/null
+    [ -r "$pin/value" ] || return 2
+    echo in > "$pin/direction" 2>/dev/null
+
+    # Two reads of three, against noise on a long wire
+    low=0
+    for i in 1 2 3; do
+        [ "$(cat "$pin/value" 2>/dev/null)" = 0 ] && low=$((low + 1))
+        [ "$i" = 3 ] || sleep 0.01
+    done
+    [ "$low" -ge 2 ] && return 0
+    return 1
+}
+
+# RING_FOUND, TAPE_FOUND: 1 if plugged in
+detect_leds() {
+    detect_line "$RING_DETECT_GPIO"
+    case $? in
+        0) RING_FOUND=1 ;;
+        1) RING_FOUND=0 ;;
+        *) RING_FOUND=1
+           log "light: cannot read GPIO$RING_DETECT_GPIO, ring taken as plugged in" ;;
+    esac
+
+    detect_line "$TAPE_DETECT_GPIO"
+    case $? in
+        0) TAPE_FOUND=1 ;;
+        1) TAPE_FOUND=0 ;;
+        *) TAPE_FOUND=1
+           log "light: cannot read GPIO$TAPE_DETECT_GPIO, tape taken as plugged in" ;;
+    esac
+}
+
+# The LEDs that are not plugged in: none
+detected_leds() {
+    [ "$RING_FOUND" = 1 ] || LIGHT_RING_LEDS=0
+    [ "$TAPE_FOUND" = 1 ] || LIGHT_TAPE_LEDS=0
+}
+
+# lss-light's options for the settings, in LIGHT_OPTS. read_config has
+# checked each: no spaces, nothing a shell would expand.
+light_options() {
+    LIGHT_OPTS="-n $LIGHT_RING_LEDS -c $LIGHT_RING_COLOR"
+    LIGHT_OPTS="$LIGHT_OPTS -b $LIGHT_RING_BRIGHTNESS -w $LIGHT_RING_BALANCE"
+    LIGHT_OPTS="$LIGHT_OPTS -a $LIGHT_RING_AREA"
+    LIGHT_OPTS="$LIGHT_OPTS -t $LIGHT_TAPE_LEDS -C $LIGHT_TAPE_COLOR"
+    LIGHT_OPTS="$LIGHT_OPTS -B $LIGHT_TAPE_BRIGHTNESS -W $LIGHT_TAPE_BALANCE"
+    LIGHT_OPTS="$LIGHT_OPTS -A $LIGHT_TAPE_AREA -o $LIGHT_TAPE_ORDER"
+    LIGHT_OPTS="$LIGHT_OPTS -l $LIGHT_LIMIT"
+}
+
+# Light the LED ring and tape (lss-light): in the colour of the video,
+# a fixed colour, or off (lss-light then turns them off and ends).
+# The video does not wait for it: if it fails, the videos play on.
+start_light() {
+    [ -x "$LIGHT_BIN" ] || return 0
+
+    if [ "$LIGHT_RING_LEDS" -eq 0 ] && [ "$LIGHT_TAPE_LEDS" -eq 0 ]; then
+        log "light: no LEDs (none plugged in, or light_ring_leds=0 and light_tape_leds=0)"
+        return 0
+    fi
+
+    light_options
+    "$LIGHT_BIN" $LIGHT_OPTS </dev/null >/dev/null 2>>"$LOG" &
+    LIGHT_PID=$!
+}
+
+# lss-light turns the LEDs off when it is stopped
+stop_light() {
+    [ -n "$LIGHT_PID" ] || return 0
+
+    kill "$LIGHT_PID" 2>/dev/null
+    wait "$LIGHT_PID" 2>/dev/null
+    LIGHT_PID=
+}
+
+# Close the boot screen and blank the screen behind the video, once the
+# video is playing over it. The LEDs start first, so as not to lag
+# behind the video: what they see is the video.
+close_splash() {
+    [ "$SPLASH" = 1 ] || return 0
+
+    SPLASH=0
+    start_light
+
+    splash "QUIT"
+    sleep 0.2
+    dd if=/dev/zero of=/dev/fb0 bs=64k >/dev/null 2>&1 || true
+}
+
+uptime_s() {
+    read -r up _ < /proc/uptime
+    echo "${up%%.*}"
+}
+
+# Each omxplayer goes under the one before it. The next video waits
+# there, paused on its first frame, and shows as soon as the one playing
+# ends, with no black in between. omxplayer takes its orders (pause,
+# play) over a DBus bus of our own.
+BUS=/run/lss-bus
+DBUS_NAME=org.mpris.MediaPlayer2.omxplayer.lss
+
+# Starts the bus, in the background: it is up before omxplayer, which
+# takes longer to start, connects to it
+start_bus() {
+    [ -x /usr/bin/dbus-daemon ] || return 0
+
+    rm -f "$BUS"
+    /usr/bin/dbus-daemon --session --nofork --nopidfile \
+        --address="unix:path=$BUS" </dev/null >/dev/null 2>>"$LOG" &
+    BUS_PID=$!
+
+    DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS
+    export DBUS_SESSION_BUS_ADDRESS
+}
+
+# Waits until the bus can be used. Fails if it cannot.
+bus_ready() {
+    [ -n "$BUS_PID" ] || return 1
+
+    i=0
+    while [ ! -S "$BUS" ]; do
+        if [ "$i" -ge 20 ] || ! kill -0 "$BUS_PID" 2>/dev/null; then
+            stop_bus
+            return 1
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+stop_bus() {
+    [ -n "$BUS_PID" ] || return 0
+
+    kill "$BUS_PID" 2>/dev/null
+    wait "$BUS_PID" 2>/dev/null
+    BUS_PID=
+}
+
+# Calls method $2 of the omxplayer named $1, with the arguments after
+# it. Fails if omxplayer does not answer within a second.
+omx_call() {
+    dest=$1 method=$2
+    shift 2
+
+    /usr/bin/dbus-send --session --print-reply \
+        --reply-timeout=1000 --dest="$dest" \
+        /org/mpris/MediaPlayer2 "org.mpris.MediaPlayer2.Player.$method" \
+        "$@" >/dev/null 2>&1
+}
+
+# Where the omxplayer named $1 is in its video, in microseconds, in
+# POSITION: 0 until it plays. Fails if it does not answer.
+omx_position() {
+    out=$(/usr/bin/dbus-send --session --print-reply=literal \
+        --reply-timeout=500 --dest="$1" /org/mpris/MediaPlayer2 \
+        org.freedesktop.DBus.Properties.Position 2>/dev/null) || return 1
+
+    # "int64 1234567"
+    set -- $out
+    POSITION=$2
+
+    case "$POSITION" in
+        '' | *[!0-9]*) POSITION=0 ;;
+    esac
+}
+
+# Starts omxplayer on video $1, under the one before it, with the extra
+# options in $2 (or empty), at nice value $3.
+# Sets LAUNCH_PID and LAUNCH_DEST, its DBus name.
+launch() {
+    # Two omxplayers at most at a time: two names, in turn
+    SLOT=$((1 - SLOT))
+    LAYER=$((LAYER - 1))
+    LAUNCH_DEST=$DBUS_NAME$SLOT
+
+    # No -b: omxplayer -b paints the screen black as soon as it starts,
+    # before the first frame. Without it, what is behind the video (the
+    # boot screen, the next video, or black) shows until the first frame
+    # covers it.
+    nice -n "$3" /usr/bin/omxplayer $2 $OMX_OPTS --layer "$LAYER" \
+        --dbus_name "$LAUNCH_DEST" --win "$WIN" "$VIDEO_DIR/$1" \
+        </dev/null >/dev/null 2>&1 &
+    LAUNCH_PID=$!
+}
+
+# Starts video $1 straight away, with the extra omxplayer options in $2
+# (--loop) or empty. What is behind it shows until its first frame.
+start_video() {
+    launch "$1" "$2" 0
+    OMX_PID=$LAUNCH_PID
+    OMX_DEST=$LAUNCH_DEST
+    OMX_NAME=$1
+    OMX_STARTED=$(uptime_s)
+    LAST=$1
+
+    [ "$SPLASH" = 1 ] || return 0
+
+    # Keep the boot screen behind the video while omxplayer starts, until
+    # the video plays: omxplayer says so over DBus. Without an answer,
+    # wait START_TIME seconds, as long as omxplayer takes to start.
+    deadline=$(($(uptime_s) + START_TIME))
+    while kill -0 "$OMX_PID" 2>/dev/null; do
+        omx_position "$OMX_DEST" && [ "$POSITION" -gt 0 ] && break
+        [ "$(uptime_s)" -ge "$deadline" ] && break
+        sleep 0.25
+    done
+
+    kill -0 "$OMX_PID" 2>/dev/null && close_splash
+}
+
+# Starts video $1 under the one playing, paused on its first frame.
+# Fails if it is not ready within 2 x START_TIME seconds, or before the
+# video playing ended.
+get_ready() {
+    # --start-paused (our omxplayer patch): the first frame shows while
+    # it waits. Paused otherwise, omxplayer would stop 0.2 s before the
+    # first frame, and show nothing: black when the video playing ends.
+    opts=--start-paused
+
+    # With letterbox, the next video would show beside the one playing:
+    # hidden until its turn
+    [ "$FIT" = letterbox ] && opts="$opts --alpha 0"
+
+    # At a low priority, so as not to disturb the video playing
+    launch "$1" "$opts" 10
+    NEXT_PID=$LAUNCH_PID
+    NEXT_NAME=$1
+    NEXT_DEST=$LAUNCH_DEST
+
+    # omxplayer takes the call once it has opened the video: it is
+    # ready. Already paused, it stays so. A call not taken within a
+    # second waits in line: calling again does no harm.
+    deadline=$(($(uptime_s) + START_TIME * 2))
+    while kill -0 "$NEXT_PID" 2>/dev/null; do
+        omx_call "$NEXT_DEST" Pause && return 0
+
+        # Start the next video straight away instead
+        kill -0 "$OMX_PID" 2>/dev/null || break
+
+        [ "$(uptime_s)" -ge "$deadline" ] && break
+        sleep 0.2
+    done
+
+    drop_next
+    return 1
+}
+
+drop_next() {
+    [ -n "$NEXT_PID" ] || return 0
+
+    kill "$NEXT_PID" 2>/dev/null
+    wait "$NEXT_PID" 2>/dev/null
+    NEXT_PID=
+}
+
+# Gets the next video ready while one plays
+prepare_next() {
+    [ "$READY_AHEAD" = 1 ] || return 0
+    [ -z "$NEXT_PID" ] && [ -z "$PENDING" ] || return 0
+
+    # A single video loops inside omxplayer
+    [ "$(good_count)" -gt 1 ] || return 0
+
+    if ! bus_ready; then
+        log "no DBus: no video got ready ahead"
+        READY_AHEAD=0
+        return 0
+    fi
+
+    next_name || return 0
+
+    if get_ready "$NAME"; then
+        READY_FAILS=0
+        return 0
+    fi
+
+    # Start it once the one playing ends, as without getting it ready:
+    # if the video itself is what fails, it is left out then
+    log "could not get ready ahead: $NAME"
+    PENDING=$NAME
+
+    READY_FAILS=$((READY_FAILS + 1))
+    if [ "$READY_FAILS" -ge 3 ]; then
+        log "getting the next video ready does not work here: off"
+        READY_AHEAD=0
+    fi
+}
+
+# Plays the next video, paused under the one that ended
+switch_next() {
+    if [ "$FIT" = letterbox ]; then
+        omx_call "$NEXT_DEST" SetAlpha objpath:/not/used int64:255 ||
+            return 1
+    fi
+
+    omx_call "$NEXT_DEST" Play || return 1
+
+    OMX_PID=$NEXT_PID
+    OMX_NAME=$NEXT_NAME
+    OMX_STARTED=$(uptime_s)
+    LAST=$NEXT_NAME
+    NEXT_PID=
+
+    # The video playing comes first: back to the normal priority. Each
+    # thread has its own.
+    renice 0 -p $(ls "/proc/$OMX_PID/task" 2>/dev/null) \
+        >/dev/null 2>&1
+
+    return 0
+}
+
+stop() {
+    if [ -n "$OMX_PID" ]; then
+        kill "$OMX_PID" 2>/dev/null
+        wait "$OMX_PID" 2>/dev/null
+    fi
+
+    drop_next
+    stop_light
+    stop_bus
+    exit 0
+}
+
+# The videos that can be played, in order, in $PLAYLIST
+good_list() {
+    list_videos | while IFS= read -r name; do
+        is_bad "$name" || echo "$name"
+    done > "$PLAYLIST"
+}
+
+good_count() {
+    good_list
+    wc -l < "$PLAYLIST"
+}
+
+# The next video to play, in NAME: from the round under way, or from a
+# new round of the videos that can be played. Fails if there is none.
+next_name() {
+    while :; do
+        if [ -z "$ROUND" ]; then
+            good_list
+
+            if [ "$ORDER" = random ]; then
+                shuffle < "$PLAYLIST" > "$PLAYLIST.new"
+
+                # Do not start the new round with the video just played
+                if [ "$(head -n 1 "$PLAYLIST.new")" = "$LAST" ]; then
+                    {
+                        tail -n +2 "$PLAYLIST.new"
+                        head -n 1 "$PLAYLIST.new"
+                    } > "$PLAYLIST"
+                else
+                    mv "$PLAYLIST.new" "$PLAYLIST"
+                fi
+            fi
+
+            ROUND=$(cat "$PLAYLIST")
+            [ -n "$ROUND" ] || return 1
+            ROUND=$ROUND$NL
+        fi
+
+        NAME=${ROUND%%"$NL"*}
+        ROUND=${ROUND#*"$NL"}
+
+        # Left out since the round started
+        is_bad "$NAME" || return 0
+    done
+}
+
+# omxplayer's options for the settings, in OMX_OPTS
+omx_options() {
+    OMX_OPTS="--aspect-mode $FIT"
+
+    # The display has no speakers: do not decode the audio at all
+    OMX_OPTS="$OMX_OPTS --aidx=-1"
+
+    # No keyboard, no on-screen text: omxplayer starts faster without
+    # them
+    OMX_OPTS="$OMX_OPTS --no-keys --no-osd"
+
+    # rotate=0 passes nothing, so that a video's own rotation (from a
+    # phone, for example) still applies
+    [ "$ROTATE" = 0 ] || OMX_OPTS="$OMX_OPTS --orientation $ROTATE"
+}
+
+# --live: what LSS-Settings.exe sets, shown on LSS
+
+LIVE_DIR=/run/lss-live
+LIVE_TTY=/dev/ttyGS0
+LIVE_FIFO=$LIVE_DIR/light
+DEMO=/usr/share/lss/demo.mp4
+DEVICE=/dev/mmcblk0p3
+
+# The log of --live is kept short: the settings come many times a second
+# while a slider moves
+LIVE_LOG_MAX=262144
+
+# What plays (a file), or empty
+SOURCE=
+
+live_reply() {
+    printf '%s\n' "$*" >&3
+}
+
+live_unmount() {
+    grep -q " $VIDEO_ROOT " /proc/mounts || return 0
+    umount "$VIDEO_ROOT" 2>>"$LOG"
+}
+
+# A new mount, to see the files as the PC left them
+live_mount() {
+    live_unmount
+    mount -t vfat -o ro,utf8 "$DEVICE" "$VIDEO_ROOT" 2>>"$LOG"
+}
+
+live_kill_video() {
+    [ -n "$OMX_PID" ] || return 0
+
+    kill "$OMX_PID" 2>/dev/null
+    wait "$OMX_PID" 2>/dev/null
+    OMX_PID=
+}
+
+# The LEDs as the settings say while a video plays, off otherwise.
+# lss-light keeps running, and takes each new setting from its fifo.
+live_light() {
+    [ -x "$LIGHT_BIN" ] || return 0
+
+    light_options
+    [ -n "$SOURCE" ] || LIGHT_OPTS="$LIGHT_OPTS -c off -C off"
+
+    if [ -n "$LIGHT_PID" ] && kill -0 "$LIGHT_PID" 2>/dev/null; then
+        printf '%s\n' "$LIGHT_OPTS" >&4
+        return 0
+    fi
+
+    # (Again:) a new fifo, with nothing left in it
+    LIGHT_PID=
+    rm -f "$LIVE_FIFO"
+    mkfifo "$LIVE_FIFO" || return 0
+    command exec 4<>"$LIVE_FIFO" || return 0
+
+    "$LIGHT_BIN" -u "$LIVE_FIFO" $LIGHT_OPTS \
+        </dev/null >/dev/null 2>>"$LOG" 3<&- 4<&- &
+    LIGHT_PID=$!
+}
+
+# Plays SOURCE over and over, with the settings. Fails if omxplayer ends
+# straight away: it cannot play it.
+live_play() {
+    live_kill_video
+
+    # The demo is made for the screen: as on LSS-Settings.exe's screen,
+    # fit and rotate do not change it
+    if [ "$SOURCE" = "$DEMO" ]; then
+        fit=$FIT rotate=$ROTATE
+        FIT=stretch ROTATE=0
+        omx_options
+        FIT=$fit ROTATE=$rotate
+    else
+        omx_options
+    fi
+
+    # -b: black around the video (letterbox), not the screen behind it.
+    # The layer is that of the first video when playing.
+    /usr/bin/omxplayer --loop -b $OMX_OPTS --layer 99999999 --win "$WIN" \
+        "$SOURCE" </dev/null >/dev/null 2>&1 3<&- 4<&- &
+    OMX_PID=$!
+
+    i=0
+    while [ "$i" -lt 10 ]; do
+        if ! kill -0 "$OMX_PID" 2>/dev/null; then
+            wait "$OMX_PID" 2>/dev/null
+            OMX_PID=
+            return 1
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+live_stop() {
+    live_kill_video
+    live_unmount
+    SOURCE=
+}
+
+# source demo | source video NAME
+live_source() {
+    live_stop
+
+    case "$1" in
+        demo)
+            file=$DEMO
+            ;;
+        video)
+            case "$2" in
+                '' | */* | .*)
+                    live_reply "error source name"
+                    live_light
+                    return ;;
+            esac
+
+            if ! live_mount; then
+                live_reply "error source mount"
+                live_light
+                return
+            fi
+            file=$VIDEO_DIR/$2
+            ;;
+    esac
+
+    if [ ! -f "$file" ]; then
+        live_unmount
+        live_reply "error source missing"
+        live_light
+        return
+    fi
+
+    SOURCE=$file
+    if live_play; then
+        log "live: playing $SOURCE"
+        live_reply "ok source"
+    else
+        log "live: cannot play $SOURCE"
+        live_stop
+        live_reply "error source play"
+    fi
+
+    live_light
+}
+
+# config K=V K=V ...: the settings, from the defaults, as from Config.txt
+live_config() {
+    if [ "$(wc -c < "$LOG")" -gt "$LIVE_LOG_MAX" ]; then
+        : > "$LOG"
+    fi
+
+    was="$FIT $ROTATE"
+
+    # Values have no spaces: a setting a line
+    printf '%s\n' "$1" | tr ' ' '\n' > "$CONFIG"
+    defaults
+    read_config
+    CONFIG_RING_LEDS=$LIGHT_RING_LEDS
+    CONFIG_TAPE_LEDS=$LIGHT_TAPE_LEDS
+    detected_leds
+
+    # The video turns, or fits otherwise: start it again so. Again too
+    # if it ended.
+    if [ -n "$SOURCE" ] && {
+        { [ "$SOURCE" != "$DEMO" ] && [ "$FIT $ROTATE" != "$was" ]; } ||
+        ! kill -0 "$OMX_PID" 2>/dev/null; } && ! live_play; then
+        log "live: cannot play $SOURCE"
+        live_stop
+    fi
+
+    live_light
+    live_reply "ok config"
+}
+
+# leds: read the detect lines again. A change goes to the LEDs at once.
+live_leds() {
+    found="$RING_FOUND $TAPE_FOUND"
+    detect_leds
+
+    if [ "$RING_FOUND $TAPE_FOUND" != "$found" ]; then
+        log "live: plugged in: ring $RING_FOUND, tape $TAPE_FOUND"
+        LIGHT_RING_LEDS=$CONFIG_RING_LEDS
+        LIGHT_TAPE_LEDS=$CONFIG_TAPE_LEDS
+        detected_leds
+        [ -n "$LIGHT_PID" ] && live_light
+    fi
+
+    live_reply "leds ring=$RING_FOUND tape=$TAPE_FOUND"
+}
+
+live_line() {
+    case "$1" in
+        hello)
+            live_reply "lss 1" ;;
+        leds)
+            live_leds ;;
+        "config "*)
+            live_config "${1#config }" ;;
+        "source demo")
+            live_source demo ;;
+        "source video "*)
+            live_source video "${1#source video }" ;;
+        stop)
+            live_stop
+            live_light
+            live_reply "ok stop" ;;
+        "")
+            ;;
+        *)
+            live_reply "error unknown" ;;
+    esac
+}
+
+live_end() {
+    live_stop
+    stop_light
+    stop_bus
+    exit 0
+}
+
+live() {
+    LOG=/run/lss-live.log
+    CONFIG=$LIVE_DIR/Config.txt
+    CR=$(printf '\r')
+
+    : > "$LOG"
+    mkdir -p "$LIVE_DIR"
+
+    # The serial port comes with the USB gadget g_acm_ms. Without it
+    # (g_mass_storage), there is nothing to do.
+    i=0
+    while [ ! -c "$LIVE_TTY" ]; do
+        if [ "$i" -ge 25 ]; then
+            log "live: no $LIVE_TTY"
+            exit 0
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+
+    trap '' HUP
+    trap live_end TERM INT
+
+    OMX_PID=
+    LIGHT_PID=
+    BUS_PID=
+
+    # As when playing: omxplayer looks for a DBus bus
+    start_bus
+
+    CONFIG_RING_LEDS=$LIGHT_RING_LEDS
+    CONFIG_TAPE_LEDS=$LIGHT_TAPE_LEDS
+    detect_leds
+    detected_leds
+    log "live: plugged in: ring $RING_FOUND, tape $TAPE_FOUND"
+
+    log "live: waiting on $LIVE_TTY"
+
+    # The port ends when the PC goes (hang up): open it again, and wait
+    while :; do
+        if command exec 3<>"$LIVE_TTY"; then
+            stty raw -echo <&3 2>>"$LOG"
+
+            # read fails on a signal too (a child ended): only when it
+            # fails over and over has the PC gone
+            fails=0
+            while [ "$fails" -lt 5 ]; do
+                if IFS= read -r line <&3; then
+                    fails=0
+                    live_line "${line%"$CR"}"
+                else
+                    fails=$((fails + 1))
+                    sleep 0.2
+                fi
+            done
+
+            exec 3<&-
+            log "live: $LIVE_TTY closed"
+        fi
+
+        sleep 1
+    done
+}
+
+if [ "$1" = "--list" ]; then
+    list_videos
+    exit 0
+fi
+
+if [ "$1" = "--live" ]; then
+    live
+    exit 0
+fi
+
+# Keep playing when rcS, which started us, ends
+trap '' HUP
+trap stop TERM INT
+
+read_config
+
+detect_leds
+log "light: plugged in: ring $RING_FOUND (GPIO$RING_DETECT_GPIO)," \
+    "tape $TAPE_FOUND (GPIO$TAPE_DETECT_GPIO)"
+detected_leds
+
+omx_options
+
+# The video playing
+OMX_PID=
+OMX_DEST=
+OMX_NAME=
+OMX_STARTED=
+
+# The next video, paused under it
+NEXT_PID=
+NEXT_NAME=
+NEXT_DEST=
+
+# A video that could not be got ready, to start when the one playing ends
+PENDING=
+
+# 0 once getting the next video ready has failed 3 times in a row
+READY_AHEAD=1
+READY_FAILS=0
+
+BUS_PID=
+SLOT=0
+LAYER=100000000
+
+# Videos left in this round, one per line
+ROUND=
+
+# The last video started, so that random order does not repeat it
+LAST=
+
+# Up by the time omxplayer connects: the first video says over it when it
+# plays, the next ones are got ready over it
+start_bus
+
+while :; do
+    if [ -z "$OMX_PID" ]; then
+        if [ -n "$PENDING" ]; then
+            NAME=$PENDING
+            PENDING=
+        elif ! next_name; then
+            stop_light
+            stop_bus
+            splash "MSG VIDEO FAILED"
+            exit 1
+        fi
+
+        # A single video loops inside omxplayer, without a gap
+        loop=
+        [ "$(good_count)" -eq 1 ] && loop=--loop
+
+        start_video "$NAME" "$loop"
+    fi
+
+    [ "$SPLASH" = 0 ] && prepare_next
+
+    wait "$OMX_PID"
+    status=$?
+    OMX_PID=
+
+    # 0: played to the end. Failed after playing for a while: play it
+    # again next time.
+    if [ "$status" -eq 0 ] ||
+        [ $(($(uptime_s) - OMX_STARTED)) -ge "$START_TIME" ]; then
+        # A video shorter than START_TIME ended with the boot screen
+        # still up
+        close_splash
+    else
+        log "skipped, could not be started: $OMX_NAME"
+        BAD_LIST=$BAD_LIST$OMX_NAME$NL
+    fi
+
+    [ -n "$NEXT_PID" ] || continue
+
+    if ! switch_next; then
+        log "could not play the video got ready: $NEXT_NAME"
+        drop_next
+        PENDING=$NEXT_NAME
+    fi
+done

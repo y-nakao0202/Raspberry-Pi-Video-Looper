@@ -32,3 +32,7 @@
 *.exe
 *.out
 *.app
+
+# The settings app's build (tools/lss-settings), and its copy for the image
+tools/lss-settings/bin/
+tools/lss-settings/obj/

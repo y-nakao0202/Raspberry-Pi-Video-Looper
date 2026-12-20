@@ -1,10 +1,10 @@
 
 #!/bin/sh
 
-PIDFILE=/run/lss-omxplayer.pid
+PIDFILE=/run/lss-player.pid
 MODEFILE=/run/lss-mode
 DEVICE=/dev/mmcblk0p3
-VIDEO=/video/video.mp4
+PLAYER=/usr/bin/lss-player
 
 case "$1" in
     start)
@@ -20,9 +20,10 @@ case "$1" in
             "MSG MOUNTING VIDEO" \
             2>/dev/null || true
 
-        # Mount video partition read-only
+        # Mount video partition read-only.
+        # utf8: file names in Japanese
         if ! grep -q ' /video ' /proc/mounts; then
-            if ! mount -t vfat -o ro \
+            if ! mount -t vfat -o ro,utf8 \
                 "$DEVICE" /video; then
                 /usr/bin/psplash-write \
                     "MSG VIDEO MOUNT FAILED" \
@@ -34,8 +35,8 @@ case "$1" in
         /usr/bin/psplash-write \
             "PROGRESS 80" 2>/dev/null || true
 
-        # Check video file
-        if [ ! -f "$VIDEO" ]; then
+        # Check for videos (01_xxx.mp4, 02_yyy.mp4, ...)
+        if [ -z "$(/bin/sh "$PLAYER" --list)" ]; then
             /usr/bin/psplash-write \
                 "MSG VIDEO NOT FOUND" \
                 2>/dev/null || true
@@ -51,45 +52,12 @@ case "$1" in
         /usr/bin/psplash-write \
             "PROGRESS 100" 2>/dev/null || true
 
-        # Start video playback
-        # No -b: omxplayer -b paints the screen black
-        # as soon as it starts, before the first frame.
-        # Without it the full bar stays visible until
-        # the first video frame covers it.
-        /usr/bin/omxplayer \
-            --loop --win 0,0,440,1920 \
-            "$VIDEO" \
+        # The player closes the boot screen once the
+        # first video is showing
+        /bin/sh "$PLAYER" \
             </dev/null >/dev/null 2>&1 &
 
-        PID=$!
-        echo "$PID" > "$PIDFILE"
-
-        # Keep the splash behind the video while
-        # omxplayer starts (up to 5 seconds)
-        i=0
-        while [ "$i" -lt 10 ]; do
-            sleep 0.5
-
-            if ! kill -0 "$PID" 2>/dev/null; then
-                /usr/bin/psplash-write \
-                    "MSG VIDEO FAILED" \
-                    2>/dev/null || true
-                exit 1
-            fi
-
-            i=$((i + 1))
-        done
-
-        # Playback is running: close the splash and
-        # blank the screen behind the video
-        # (this replaces the black background of -b)
-        /usr/bin/psplash-write \
-            "QUIT" \
-            2>/dev/null || true
-
-        sleep 0.2
-        dd if=/dev/zero of=/dev/fb0 bs=64k \
-            >/dev/null 2>&1 || true
+        echo "$!" > "$PIDFILE"
         ;;
 
     stop)
@@ -98,6 +66,11 @@ case "$1" in
                 2>/dev/null || true
             rm -f "$PIDFILE"
         fi
+
+        killall omxplayer 2>/dev/null || true
+
+        # Turns the LEDs off as it ends
+        killall lss-light 2>/dev/null || true
 
         umount /video 2>/dev/null || true
         ;;
